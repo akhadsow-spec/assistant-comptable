@@ -182,7 +182,7 @@ with onglet1:
                 banque_norm['Date'] = df_banque[b_date].astype(str)
                 banque_norm['Libellé'] = df_banque[b_lib].astype(str)
                 banque_norm['Débit_B'] = df_banque[b_deb].apply(nettoyer_montant)
-                                banque_norm['Crédit_B'] = df_banque[b_cred].apply(nettoyer_montant)
+                banque_norm['Crédit_B'] = df_banque[b_cred].apply(nettoyer_montant)
                 banque_norm = banque_norm[(banque_norm['Débit_B'] > 0) | (banque_norm['Crédit_B'] > 0)].copy()
 
                 compta_norm = pd.DataFrame()
