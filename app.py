@@ -4,7 +4,7 @@ import pdfplumber
 import re
 import io
 
-st.set_page_config(page_title="Assistant Comptable Universel SYSCOHADA", layout="wide")
+st.set_page_config(page_title="Suite Financière & Comptable SYSCOHADA", layout="wide")
 
 # ==============================================================================
 # 1. PROTECTION PAR MOT DE PASSE À L'OUVERTURE
@@ -15,8 +15,8 @@ if "authentifie" not in st.session_state:
     st.session_state["authentifie"] = False
 
 if not st.session_state["authentifie"]:
-    st.title("🔒 Accès Sécurisé — Assistant Comptable SYSCOHADA")
-    st.write("Veuillez saisir le mot de passe d'accès réservé à l'équipe comptable.")
+    st.title("🔒 Accès Sécurisé — Suite Financière & Comptable SYSCOHADA")
+    st.write("Veuillez saisir le mot de passe d'accès réservé à l'équipe financière.")
     mdp_saisi = st.text_input("Mot de passe", type="password")
     if st.button("Se connecter", type="primary"):
         if mdp_saisi == MOT_DE_PASSE_ACCES:
@@ -28,57 +28,59 @@ if not st.session_state["authentifie"]:
 
 with st.sidebar:
     st.success("🟢 Session sécurisée active")
+    st.info("💡 **Confidentialité :** Vos fichiers sont analysés uniquement en mémoire et effacés à la fermeture.")
     if st.button("🔒 Verrouiller / Déconnexion"):
         st.session_state["authentifie"] = False
         st.rerun()
 
-st.title("📊 Assistant Comptable Universel : Rapprochement & TVA")
-st.markdown("Outil d'aide pas-à-pas pour le rapprochement bancaire (toutes banques, tous logiciels) et la déclaration de TVA.")
+st.title("📊 Suite Financière & Comptable SYSCOHADA (PME / PMI)")
+st.markdown("Rapprochement Bancaire • Lettrage Tiers • Trésorerie & Provisions • TVA 18 % • États Financiers")
 
 # ==============================================================================
-# 2. EXTRACTION PDF RENFORCÉE (BANQUES LOCALES SÉNÉGAL / UEMOA)
+# FONCTIONS DE LECTURE ET NETTOYAGE UNIVERSELLES
 # ==============================================================================
-def lire_pdf_bancaire(fichier_pdf):
-    toutes_lignes = []
-    texte_brut_lignes = []
-
-    with pdfplumber.open(fichier_pdf) as pdf:
-        for page in pdf.pages:
-            tableaux = page.extract_tables()
-            for tab in tableaux:
-                for ligne in tab:
-                    ligne_propre = [cell.replace('\n', ' ').strip() if cell else '' for cell in ligne]
-                    if any(ligne_propre):
-                        toutes_lignes.append(ligne_propre)
-
-            texte = page.extract_text()
-            if texte:
-                for line in texte.split('\n'):
-                    match_date = re.match(r'^(\d{2}[/-]\d{2}(?:[/-]\d{2,4})?)\s+(.+)$', line.strip())
-                    if match_date:
-                        date_op = match_date.group(1)
-                        reste = match_date.group(2)
-                        montants = re.findall(r'[\d\s\xa0]+[.,]\d{2}|\b\d{1,3}(?:[\s\xa0]\d{3})+\b', reste)
-                        libelle = reste
-                        for m in montants:
-                            libelle = libelle.replace(m, '').strip()
-                        m1 = montants[0] if len(montants) >= 1 else '0'
-                        m2 = montants[1] if len(montants) >= 2 else '0'
-                        texte_brut_lignes.append([date_op, libelle, m1, m2])
-
-    if toutes_lignes and max(len(l) for l in toutes_lignes) >= 3:
-        max_cols = max(len(l) for l in toutes_lignes)
-        lignes_norm = [l + [''] * (max_cols - len(l)) for l in toutes_lignes]
-        df = pd.DataFrame(lignes_norm[1:], columns=lignes_norm[0])
-        df.columns = [f"Col_{i+1}_{c}" if c else f"Colonne_{i+1}" for i, c in enumerate(df.columns)]
-        return df
-    elif texte_brut_lignes:
-        return pd.DataFrame(texte_brut_lignes, columns=["Date_Detectee", "Libelle_Detecte", "Montant_1", "Montant_2"])
-
-    return pd.DataFrame()
+def lire_fichier_universel(fichier):
+    if fichier.name.endswith('.pdf'):
+        toutes_lignes = []
+        texte_brut_lignes = []
+        with pdfplumber.open(fichier) as pdf:
+            for page in pdf.pages:
+                tableaux = page.extract_tables()
+                for tab in tableaux:
+                    for ligne in tab:
+                        ligne_propre = [cell.replace('\n', ' ').strip() if cell else '' for cell in ligne]
+                        if any(ligne_propre):
+                            toutes_lignes.append(ligne_propre)
+                texte = page.extract_text()
+                if texte:
+                    for line in texte.split('\n'):
+                        match_date = re.match(r'^(\d{2}[/-]\d{2}(?:[/-]\d{2,4})?)\s+(.+)$', line.strip())
+                        if match_date:
+                            date_op = match_date.group(1)
+                            reste = match_date.group(2)
+                            montants = re.findall(r'[\d\s\xa0]+[.,]\d{2}|\b\d{1,3}(?:[\s\xa0]\d{3})+\b', reste)
+                            libelle = reste
+                            for m in montants:
+                                libelle = libelle.replace(m, '').strip()
+                            m1 = montants[0] if len(montants) >= 1 else '0'
+                            m2 = montants[1] if len(montants) >= 2 else '0'
+                            texte_brut_lignes.append([date_op, libelle, m1, m2])
+        if toutes_lignes and max(len(l) for l in toutes_lignes) >= 3:
+            max_cols = max(len(l) for l in toutes_lignes)
+            lignes_norm = [l + [''] * (max_cols - len(l)) for l in toutes_lignes]
+            df = pd.DataFrame(lignes_norm[1:], columns=lignes_norm[0])
+            df.columns = [f"Col_{i+1}_{c}" if c else f"Colonne_{i+1}" for i, c in enumerate(df.columns)]
+            return df
+        elif texte_brut_lignes:
+            return pd.DataFrame(texte_brut_lignes, columns=["Date_Detectee", "Libelle_Detecte", "Montant_1", "Montant_2"])
+        return pd.DataFrame()
+    elif fichier.name.endswith('.csv'):
+        return pd.read_csv(fichier, sep=None, engine='python')
+    else:
+        return pd.read_excel(fichier)
 
 def nettoyer_montant(val):
-    if pd.isna(val) or str(val).strip() in ['', '-', 'None', 'nan']:
+    if pd.isna(val) or str(val).strip() in ['', '-', 'None', 'nan', 'NaN']:
         return 0.0
     txt = str(val).replace(' ', '').replace('\xa0', '').replace('FCFA', '').replace('XOF', '')
     if ',' in txt and '.' in txt:
@@ -90,277 +92,414 @@ def nettoyer_montant(val):
     except:
         return 0.0
 
-def conseiller_ecriture_syscohada(libelle, montant, source):
+def conseiller_ecriture_syscohada(libelle, source):
     lib = str(libelle).lower()
     if source == "Banque uniquement":
-        if any(mot in lib for mot in ["frais", "commission", "tenue", "com ", "service", "tva"]):
-            return "💡 Frais bancaires non comptabilisés → Passer : Débit 631 (Frais bancaires) + 4454 (TVA récupérable) / Crédit 521 (Banque)."
+        if any(mot in lib for mot in ["frais", "commission", "tenue", "com ", "service", "tva", "tob", "timbre"]):
+            return "💡 Frais bancaires → Débit 631 (Frais bancaires) + 4454 (TVA/TOB) / Crédit 521 (Banque)."
         elif any(mot in lib for mot in ["agio", "interet", "intérêt", "decouvert"]):
-            return "💡 Agios / Intérêts débiteurs → Passer : Débit 674 (Autres intérêts) / Crédit 521 (Banque)."
-        elif any(mot in lib for mot in ["virement", "vir ", "remise", "encaissement", "versement"]):
-            return "💡 Encaissement reçu en banque non saisi en compta → Vérifier le client et passer : Débit 521 (Banque) / Crédit 411 (Clients)."
-        elif any(mot in lib for mot in ["prelevement", "prélèvement", "facture", "sde", "senelec", "sonatel", "orange"]):
-            return "💡 Prélèvement automatique non saisi → Passer : Débit 605/628 (Charge concernée) / Crédit 521 (Banque)."
+            return "💡 Agios / Intérêts → Débit 674 (Autres intérêts) / Crédit 521 (Banque)."
+        elif any(mot in lib for mot in ["virement", "vir ", "remise", "encaissement", "versement", "recu", "reçu"]):
+            return "💡 Encaissement reçu en banque → Débit 521 (Banque) / Crédit 411 (Clients)."
         else:
-            return "💡 Opération passée en banque mais absente du logiciel → Vérifier la pièce justificative et régulariser le compte 521."
+            return "💡 Opération en banque absente du logiciel → Vérifier pièce justificative et régulariser le 521."
     else:
         if any(mot in lib for mot in ["cheque", "chèque", "chq"]):
-            return "⏳ Chèque émis en compta mais pas encore encaissé par le bénéficiaire (à maintenir en rapprochement)."
+            return "⏳ Chèque émis en compta non encore encaissé (à maintenir en provision trésorerie)."
         elif any(mot in lib for mot in ["remise", "versement", "espece", "espèce"]):
-            return "⏳ Remise en cours d'encaissement par la banque (vérifier sur le relevé du mois suivant)."
+            return "⏳ Remise en cours d'encaissement par la banque."
         else:
-            return "⚠️ Écriture saisie en comptabilité introuvable sur le relevé : vérifier s'il n'y a pas une erreur de montant, de date ou un doublon."
-
-onglet1, onglet2 = st.tabs(["🏦 1. Rapprochement Bancaire Universel", "🧾 2. Préparation Déclaration TVA (18 %)"])
+            return "⚠️ Écriture en compta absente du relevé : vérifier montant, date ou doublon."
 
 # ==============================================================================
-# ONGLET 1 : RAPPROCHEMENT BANCAIRE + PREUVE MATHÉMATIQUE (ÉCART = 0)
+# 5 ONGLETS DE LA SUITE FINANCIÈRE
 # ==============================================================================
+onglet1, onglet2, onglet3, onglet4, onglet5 = st.tabs([
+    "🏦 1. Rapprochement Bancaire",
+    "🤝 2. Clients & Fournisseurs",
+    "💼 3. Trésorerie & Provisions",
+    "🧾 4. Déclaration TVA (18 %)",
+    "📈 5. États Financiers SYSCOHADA"
+])
+
+# ------------------------------------------------------------------------------
+# ONGLET 1 : RAPPROCHEMENT BANCAIRE + PREUVE D'ÉQUILIBRE
+# ------------------------------------------------------------------------------
 with onglet1:
-    st.header("Rapprochement Bancaire Automatique (Toutes banques & Tous logiciels)")
-
-    st.subheader("Étape 1 : Soldes de fin de période (Pour la preuve mathématique)")
-    st.caption("Indiquez les soldes figurant en bas de votre relevé bancaire et de votre grand livre 521 (+ si solde en votre faveur/débiteur chez vous, - si découvert).")
+    st.header("Rapprochement Bancaire Universel (Tous logiciels & Toutes banques)")
     s1, s2 = st.columns(2)
     with s1:
-        solde_fin_banque = st.number_input("Solde final sur le Relevé Bancaire (FCFA)", value=0.0, step=1000.0, format="%.0f")
+        solde_fin_banque = st.number_input("Solde final Relevé Bancaire (FCFA)", value=0.0, step=1000.0, format="%.0f", key="s_bq")
     with s2:
-        solde_fin_compta = st.number_input("Solde final du Compte 521 en Comptabilité (FCFA)", value=0.0, step=1000.0, format="%.0f")
+        solde_fin_compta = st.number_input("Solde final Compte 521 Comptabilité (FCFA)", value=0.0, step=1000.0, format="%.0f", key="s_cp")
 
-    st.divider()
     col_b, col_c = st.columns(2)
     with col_b:
-        st.subheader("Étape 2A : Relevé Bancaire")
-        fichier_banque = st.file_uploader("Importer le relevé (PDF, Excel ou CSV)", type=["pdf", "xlsx", "xls", "csv"], key="banque")
+        fichier_banque = st.file_uploader("1. Relevé Bancaire (PDF, Excel, CSV)", type=["pdf", "xlsx", "xls", "csv"], key="banque")
     with col_c:
-        st.subheader("Étape 2B : Journal de Banque (Logiciel Comptable)")
-        fichier_compta = st.file_uploader("Importer l'export comptable (Excel ou CSV)", type=["xlsx", "xls", "csv"], key="compta")
+        fichier_compta = st.file_uploader("2. Export Logiciel Comptable (Excel, CSV)", type=["xlsx", "xls", "csv"], key="compta")
 
     if fichier_banque and fichier_compta:
-        if fichier_banque.name.endswith('.pdf'):
-            df_banque = lire_pdf_bancaire(fichier_banque)
-            if df_banque.empty:
-                st.error("Aucun texte lisible détecté dans ce PDF (il s'agit probablement d'un scan image). Exportez le relevé en Excel/CSV depuis votre banque.")
-        elif fichier_banque.name.endswith('.csv'):
-            df_banque = pd.read_csv(fichier_banque, sep=None, engine='python')
-        else:
-            df_banque = pd.read_excel(fichier_banque)
-
-        if fichier_compta.name.endswith('.csv'):
-            df_compta = pd.read_csv(fichier_compta, sep=None, engine='python')
-        else:
-            df_compta = pd.read_excel(fichier_compta)
-
+        df_banque = lire_fichier_universel(fichier_banque)
+        df_compta = lire_fichier_universel(fichier_compta)
         if not df_banque.empty and not df_compta.empty:
-            with st.expander("👁️ Aperçu des données extraites (vérification rapide)", expanded=False):
-                ap1, ap2 = st.columns(2)
-                ap1.write("**Relevé Bancaire (5 premières lignes)**")
-                ap1.dataframe(df_banque.head(5))
-                ap2.write("**Journal Comptable (5 premières lignes)**")
-                ap2.dataframe(df_compta.head(5))
-
-            st.subheader("Étape 3 : Associer les colonnes (Universel tous logiciels / banques)")
             c1, c2 = st.columns(2)
             with c1:
-                st.markdown("**Colonnes du Relevé Bancaire**")
                 cols_b = list(df_banque.columns)
                 b_date = st.selectbox("Date (Banque)", cols_b, index=0)
-                b_lib = st.selectbox("Libellé / Opération (Banque)", cols_b, index=min(1, len(cols_b)-1))
+                b_lib = st.selectbox("Libellé (Banque)", cols_b, index=min(1, len(cols_b)-1))
                 b_deb = st.selectbox("Débit / Sortie (Banque)", cols_b, index=min(2, len(cols_b)-1))
                 b_cred = st.selectbox("Crédit / Entrée (Banque)", cols_b, index=min(3, len(cols_b)-1))
-
             with c2:
-                st.markdown("**Colonnes du Journal Comptable**")
                 cols_c = list(df_compta.columns)
                 c_date = st.selectbox("Date (Compta)", cols_c, index=0)
                 c_lib = st.selectbox("Libellé (Compta)", cols_c, index=min(1, len(cols_c)-1))
-                c_deb = st.selectbox("Débit Compta (Entrée en 521)", cols_c, index=min(2, len(cols_c)-1))
-                c_cred = st.selectbox("Crédit Compta (Sortie en 521)", cols_c, index=min(3, len(cols_c)-1))
+                c_deb = st.selectbox("Débit Compta (Entrée 521)", cols_c, index=min(2, len(cols_c)-1))
+                c_cred = st.selectbox("Crédit Compta (Sortie 521)", cols_c, index=min(3, len(cols_c)-1))
 
-            if st.button("🚀 Lancer le Rapprochement & Vérifier l'Équilibre", type="primary"):
-                banque_norm = pd.DataFrame()
-                banque_norm['Date'] = df_banque[b_date].astype(str)
-                banque_norm['Libellé'] = df_banque[b_lib].astype(str)
-                banque_norm['Débit_B'] = df_banque[b_deb].apply(nettoyer_montant)
-                banque_norm['Crédit_B'] = df_banque[b_cred].apply(nettoyer_montant)
+            if st.button("🚀 Lancer le Rapprochement Bancaire", type="primary"):
+                banque_norm = pd.DataFrame({
+                    'Date': df_banque[b_date].astype(str),
+                    'Libellé': df_banque[b_lib].astype(str),
+                    'Débit_B': df_banque[b_deb].apply(nettoyer_montant),
+                    'Crédit_B': df_banque[b_cred].apply(nettoyer_montant),
+                    'Rapproché': False
+                })
                 banque_norm = banque_norm[(banque_norm['Débit_B'] > 0) | (banque_norm['Crédit_B'] > 0)].copy()
 
-                compta_norm = pd.DataFrame()
-                compta_norm['Date'] = df_compta[c_date].astype(str)
-                compta_norm['Libellé'] = df_compta[c_lib].astype(str)
-                compta_norm['Débit_C'] = df_compta[c_deb].apply(nettoyer_montant)
-                compta_norm['Crédit_C'] = df_compta[c_cred].apply(nettoyer_montant)
+                compta_norm = pd.DataFrame({
+                    'Date': df_compta[c_date].astype(str),
+                    'Libellé': df_compta[c_lib].astype(str),
+                    'Débit_C': df_compta[c_deb].apply(nettoyer_montant),
+                    'Crédit_C': df_compta[c_cred].apply(nettoyer_montant),
+                    'Rapproché': False
+                })
                 compta_norm = compta_norm[(compta_norm['Débit_C'] > 0) | (compta_norm['Crédit_C'] > 0)].copy()
 
-                banque_norm['Rapproché'] = False
-                compta_norm['Rapproché'] = False
                 correspondances = []
-
                 for idx_b, row_b in banque_norm.iterrows():
                     for idx_c, row_c in compta_norm.iterrows():
                         if not compta_norm.at[idx_c, 'Rapproché']:
                             if row_b['Crédit_B'] > 0 and abs(row_b['Crédit_B'] - row_c['Débit_C']) < 1:
                                 banque_norm.at[idx_b, 'Rapproché'] = True
                                 compta_norm.at[idx_c, 'Rapproché'] = True
-                                correspondances.append({
-                                    'Date Banque': row_b['Date'],
-                                    'Libellé Banque': row_b['Libellé'],
-                                    'Date Compta': row_c['Date'],
-                                    'Libellé Compta': row_c['Libellé'],
-                                    'Sens': 'Encaissement (+)',
-                                    'Montant': row_b['Crédit_B']
-                                })
+                                correspondances.append({'Date Banque': row_b['Date'], 'Libellé Banque': row_b['Libellé'], 'Date Compta': row_c['Date'], 'Libellé Compta': row_c['Libellé'], 'Montant': row_b['Crédit_B']})
                                 break
                             elif row_b['Débit_B'] > 0 and abs(row_b['Débit_B'] - row_c['Crédit_C']) < 1:
                                 banque_norm.at[idx_b, 'Rapproché'] = True
                                 compta_norm.at[idx_c, 'Rapproché'] = True
-                                correspondances.append({
-                                    'Date Banque': row_b['Date'],
-                                    'Libellé Banque': row_b['Libellé'],
-                                    'Date Compta': row_c['Date'],
-                                    'Libellé Compta': row_c['Libellé'],
-                                    'Sens': 'Décaissement (-)',
-                                    'Montant': row_b['Débit_B']
-                                })
+                                correspondances.append({'Date Banque': row_b['Date'], 'Libellé Banque': row_b['Libellé'], 'Date Compta': row_c['Date'], 'Libellé Compta': row_c['Libellé'], 'Montant': row_b['Débit_B']})
                                 break
 
                 non_rappro_banque = banque_norm[~banque_norm['Rapproché']].copy()
                 non_rappro_compta = compta_norm[~compta_norm['Rapproché']].copy()
 
-                solde_rapproche_banque = solde_fin_banque + non_rappro_compta['Débit_C'].sum() - non_rappro_compta['Crédit_C'].sum()
-                solde_rapproche_compta = solde_fin_compta + non_rappro_banque['Crédit_B'].sum() - non_rappro_banque['Débit_B'].sum()
-                ecart_final = solde_rapproche_banque - solde_rapproche_compta
+                solde_rappro_bq = solde_fin_banque + non_rappro_compta['Débit_C'].sum() - non_rappro_compta['Crédit_C'].sum()
+                solde_rappro_cp = solde_fin_compta + non_rappro_banque['Crédit_B'].sum() - non_rappro_banque['Débit_B'].sum()
+                ecart = solde_rappro_bq - solde_rappro_cp
 
-                st.divider()
-                st.subheader("⚖️ Preuve Mathématique de l'État de Rapprochement")
                 p1, p2, p3 = st.columns(3)
-                p1.metric("Solde Rapproché (Côté Banque)", f"{solde_rapproche_banque:,.0f} FCFA".replace(",", " "))
-                p2.metric("Solde Rapproché (Côté Compta 521)", f"{solde_rapproche_compta:,.0f} FCFA".replace(",", " "))
-                p3.metric("Écart de Contrôle", f"{ecart_final:,.0f} FCFA".replace(",", " "))
+                p1.metric("Solde Rapproché Banque", f"{solde_rappro_bq:,.0f} FCFA".replace(",", " "))
+                p2.metric("Solde Rapproché Compta", f"{solde_rappro_cp:,.0f} FCFA".replace(",", " "))
+                p3.metric("Écart de Contrôle", f"{ecart:,.0f} FCFA".replace(",", " "))
 
-                if abs(ecart_final) < 1:
-                    st.success("✅ **ÉTAT DE RAPPROCHEMENT ÉQUILIBRÉ (ÉCART = 0 FCFA) !** Vos soldes rapprochés sont strictement identiques.")
+                if abs(ecart) < 1:
+                    st.success("✅ **ÉTAT DE RAPPROCHEMENT ÉQUILIBRÉ (ÉCART = 0 FCFA) !**")
                 else:
-                    st.warning(f"⚠️ **Écart résiduel de {ecart_final:,.0f} FCFA :** Vérifiez le sens (+ ou -) des soldes de fin saisis à l'Étape 1, ou l'existence d'un ancien suspens du mois précédent non repris.".replace(",", " "))
+                    st.warning(f"⚠️ **Écart de {ecart:,.0f} FCFA :** Vérifiez le sens (+ ou -) des soldes de fin ou les suspens antérieurs.".replace(",", " "))
 
                 if not non_rappro_banque.empty:
                     non_rappro_banque['Montant'] = non_rappro_banque['Débit_B'] + non_rappro_banque['Crédit_B']
-                    non_rappro_banque['Sens Banque'] = non_rappro_banque.apply(lambda r: 'Débit (Sortie)' if r['Débit_B'] > 0 else 'Crédit (Entrée)', axis=1)
-                    non_rappro_banque['Conseil Comptable SYSCOHADA'] = non_rappro_banque.apply(
-                        lambda r: conseiller_ecriture_syscohada(r['Libellé'], r['Montant'], "Banque uniquement"), axis=1
-                    )
+                    non_rappro_banque['Conseil SYSCOHADA'] = non_rappro_banque['Libellé'].apply(lambda l: conseiller_ecriture_syscohada(l, "Banque uniquement"))
+                    st.subheader("Opérations en Banque à passer en Comptabilité")
+                    st.dataframe(non_rappro_banque[['Date', 'Libellé', 'Montant', 'Conseil SYSCOHADA']], use_container_width=True)
 
                 if not non_rappro_compta.empty:
                     non_rappro_compta['Montant'] = non_rappro_compta['Débit_C'] + non_rappro_compta['Crédit_C']
-                    non_rappro_compta['Sens Compta'] = non_rappro_compta.apply(lambda r: 'Débit (Entrée)' if r['Débit_C'] > 0 else 'Crédit (Sortie)', axis=1)
-                    non_rappro_compta['Analyse & Action'] = non_rappro_compta.apply(
-                        lambda r: conseiller_ecriture_syscohada(r['Libellé'], r['Montant'], "Compta uniquement"), axis=1
-                    )
+                    non_rappro_compta['Analyse'] = non_rappro_compta['Libellé'].apply(lambda l: conseiller_ecriture_syscohada(l, "Compta uniquement"))
+                    st.subheader("Opérations en Comptabilité absentes du Relevé")
+                    st.dataframe(non_rappro_compta[['Date', 'Libellé', 'Montant', 'Analyse']], use_container_width=True)
 
-                st.subheader("1. Opérations en Banque absentes de la Comptabilité (Écritures à passer)")
-                if non_rappro_banque.empty:
-                    st.success("Aucune opération en suspens côté banque !")
-                else:
-                    st.dataframe(non_rappro_banque[['Date', 'Libellé', 'Sens Banque', 'Montant', 'Conseil Comptable SYSCOHADA']], use_container_width=True)
-
-                st.subheader("2. Opérations en Comptabilité absentes du Relevé Bancaire (En circulation)")
-                if non_rappro_compta.empty:
-                    st.success("Aucune opération en suspens côté comptabilité !")
-                else:
-                    st.dataframe(non_rappro_compta[['Date', 'Libellé', 'Sens Compta', 'Montant', 'Analyse & Action']], use_container_width=True)
-
-                with st.expander(f"Voir les {len(correspondances)} opérations déjà rapprochées"):
-                    st.dataframe(pd.DataFrame(correspondances), use_container_width=True)
-
-                synthese_df = pd.DataFrame([
-                    {"Rubrique": "Solde final relevé bancaire", "Montant (FCFA)": solde_fin_banque},
-                    {"Rubrique": "(+) Remises en compta non encore en banque", "Montant (FCFA)": non_rappro_compta['Débit_C'].sum()},
-                    {"Rubrique": "(-) Chèques émis non encore encaissés", "Montant (FCFA)": -non_rappro_compta['Crédit_C'].sum()},
-                    {"Rubrique": "= SOLDE RAPPROCHÉ BANQUE", "Montant (FCFA)": solde_rapproche_banque},
-                    {"Rubrique": "", "Montant (FCFA)": None},
-                    {"Rubrique": "Solde final compte 521 (Comptabilité)", "Montant (FCFA)": solde_fin_compta},
-                    {"Rubrique": "(+) Encaissements banque non comptabilisés", "Montant (FCFA)": non_rappro_banque['Crédit_B'].sum()},
-                    {"Rubrique": "(-) Frais/Débits banque non comptabilisés", "Montant (FCFA)": -non_rappro_banque['Débit_B'].sum()},
-                    {"Rubrique": "= SOLDE RAPPROCHÉ COMPTABILITÉ", "Montant (FCFA)": solde_rapproche_compta},
-                    {"Rubrique": "ÉCART DE CONTRÔLE (DOIT ÊTRE 0)", "Montant (FCFA)": ecart_final}
-                ])
-
-                buffer = io.BytesIO()
-                with pd.ExcelWriter(buffer, engine='openpyxl') as writer:
-                    synthese_df.to_excel(writer, sheet_name='Synthese_Equilibre', index=False)
-                    pd.DataFrame(correspondances).to_excel(writer, sheet_name='Rapprochés', index=False)
-                    if not non_rappro_banque.empty:
-                        non_rappro_banque[['Date', 'Libellé', 'Sens Banque', 'Montant', 'Conseil Comptable SYSCOHADA']].to_excel(writer, sheet_name='Ecarts_Banque', index=False)
-                    if not non_rappro_compta.empty:
-                        non_rappro_compta[['Date', 'Libellé', 'Sens Compta', 'Montant', 'Analyse & Action']].to_excel(writer, sheet_name='Ecarts_Compta', index=False)
-
-                st.download_button(
-                    label="📥 Télécharger l'État de Rapprochement Complet avec Preuve d'Équilibre (Excel)",
-                    data=buffer.getvalue(),
-                    file_name="Etat_Rapprochement_Bancaire_SYSCOHADA.xlsx",
-                    mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
-                )
-
+# ------------------------------------------------------------------------------
+# ONGLET 2 : RAPPROCHEMENT CLIENTS (411) & FOURNISSEURS (401)
+# ------------------------------------------------------------------------------
 with onglet2:
-    st.header("Assistant de Préparation de la Déclaration de TVA (SYSCOHADA - 18 %)")
-    st.write("Importez la **Balance Générale** ou le **Grand Livre** extrait de votre logiciel comptable pour calculer automatiquement votre déclaration.")
+    st.header("Rapprochement & Lettrage Clients (411) / Fournisseurs (401)")
+    type_tiers = st.radio("Compte à analyser :", ["Fournisseur (401)", "Client (411)"], horizontal=True)
+    t1, t2 = st.columns(2)
+    with t1:
+        f_ext = st.file_uploader("1. Relevé reçu du Fournisseur / Client (PDF, Excel, CSV)", type=["pdf", "xlsx", "xls", "csv"], key="t_ext")
+    with t2:
+        f_int = st.file_uploader("2. Votre Grand Livre 401/411 (Excel, CSV)", type=["xlsx", "xls", "csv"], key="t_int")
 
-    fichier_tva = st.file_uploader("Importer la Balance ou le Grand Livre (Excel ou CSV)", type=["xlsx", "xls", "csv"], key="tva")
-    credit_anterieur = st.number_input("Crédit de TVA du mois précédent à reporter (en FCFA)", min_value=0.0, value=0.0, step=1000.0)
+    if f_ext and f_int:
+        df_ext = lire_fichier_universel(f_ext)
+        df_int = lire_fichier_universel(f_int)
+        if not df_ext.empty and not df_int.empty:
+            tc1, tc2 = st.columns(2)
+            with tc1:
+                ce = list(df_ext.columns)
+                e_date = st.selectbox("Date (Tiers)", ce, index=0)
+                e_lib = st.selectbox("Libellé / Facture (Tiers)", ce, index=min(1, len(ce)-1))
+                e_deb = st.selectbox("Débit (Tiers)", ce, index=min(2, len(ce)-1))
+                e_cred = st.selectbox("Crédit (Tiers)", ce, index=min(3, len(ce)-1))
+            with tc2:
+                ci = list(df_int.columns)
+                i_date = st.selectbox("Date (Notre Compta)", ci, index=0)
+                i_lib = st.selectbox("Libellé / Facture (Notre Compta)", ci, index=min(1, len(ci)-1))
+                i_deb = st.selectbox("Débit (Notre Compta)", ci, index=min(2, len(ci)-1))
+                i_cred = st.selectbox("Crédit (Notre Compta)", ci, index=min(3, len(ci)-1))
+
+            if st.button("🔍 Comparer Tiers vs Comptabilité", type="primary"):
+                ext_n = pd.DataFrame({'Date': df_ext[e_date].astype(str), 'Libellé': df_ext[e_lib].astype(str), 'Débit': df_ext[e_deb].apply(nettoyer_montant), 'Crédit': df_ext[e_cred].apply(nettoyer_montant), 'OK': False})
+                int_n = pd.DataFrame({'Date': df_int[i_date].astype(str), 'Libellé': df_int[i_lib].astype(str), 'Débit': df_int[i_deb].apply(nettoyer_montant), 'Crédit': df_int[i_cred].apply(nettoyer_montant), 'OK': False})
+                ext_n = ext_n[(ext_n['Débit'] > 0) | (ext_n['Crédit'] > 0)].copy()
+                int_n = int_n[(int_n['Débit'] > 0) | (int_n['Crédit'] > 0)].copy()
+
+                for idx_e, r_e in ext_n.iterrows():
+                    for idx_i, r_i in int_n.iterrows():
+                        if not int_n.at[idx_i, 'OK']:
+                            if (r_e['Débit'] > 0 and abs(r_e['Débit'] - r_i['Crédit']) < 1) or (r_e['Crédit'] > 0 and abs(r_e['Crédit'] - r_i['Débit']) < 1):
+                                ext_n.at[idx_e, 'OK'] = True
+                                int_n.at[idx_i, 'OK'] = True
+                                break
+
+                st.subheader("Écritures présentes chez le Tiers mais absentes chez vous")
+                st.dataframe(ext_n[~ext_n['OK']][['Date', 'Libellé', 'Débit', 'Crédit']], use_container_width=True)
+                st.subheader("Écritures présentes chez vous mais absentes chez le Tiers")
+                st.dataframe(int_n[~int_n['OK']][['Date', 'Libellé', 'Débit', 'Crédit']], use_container_width=True)
+
+# ------------------------------------------------------------------------------
+# ONGLET 3 : PILOTAGE QUOTIDIEN TRÉSORERIE & PROVISIONS (TOUS LOGICIELS)
+# ------------------------------------------------------------------------------
+with onglet3:
+    st.header("💼 Pilotage Quotidien de la Trésorerie & Provisions d'Engagements")
+    st.markdown("Calculez votre **Solde Réel Disponible** en déduisant automatiquement les paiements saisis dans votre logiciel comptable (Primavera, Sage, Odoo...) non encore débités en banque ainsi que vos traites à échoir.")
+
+    mode_tr = st.radio(
+        "Mode de calcul :",
+        ["🔄 Croisement Quotidien Universel (Relevé Banque du jour + Export Logiciel Comptable + Traites)",
+         "📊 Import Direct Classeur Excel Multi-Banques (Format Suivi Trésorerie complet)"],
+        horizontal=True
+    )
+
+    if "Croisement Quotidien" in mode_tr:
+        nom_banque_tr = st.text_input("Nom du compte bancaire analysé (ex. Ecobank RC SN, BOA, SGBS, BICIS...)", value="Compte Bancaire Principal")
+        tr_c1, tr_c2 = st.columns(2)
+        with tr_c1:
+            solde_jour_bq = st.number_input("1. Solde Réel affiché sur le Relevé Banque du jour (FCFA)", value=0.0, step=10000.0, format="%.0f")
+            f_bq_jour = st.file_uploader("Relevé bancaire du jour / mois en cours (PDF, Excel, CSV)", type=["pdf", "xlsx", "xls", "csv"], key="tr_bq_j")
+        with tr_c2:
+            prov_traites_manuel = st.number_input("2. (-) Provision Traites / Effets & Échéances à venir à réserver (FCFA)", value=0.0, step=10000.0, format="%.0f")
+            f_log_jour = st.file_uploader("Export opérations du logiciel comptable (Primavera, Sage, Odoo...)", type=["xlsx", "xls", "csv"], key="tr_log_j")
+
+        if f_bq_jour and f_log_jour:
+            df_bj = lire_fichier_universel(f_bq_jour)
+            df_lj = lire_fichier_universel(f_log_jour)
+            if not df_bj.empty and not df_lj.empty:
+                mc1, mc2 = st.columns(2)
+                with mc1:
+                    cbj = list(df_bj.columns)
+                    bj_deb = st.selectbox("Colonne Sortie / Débit (Relevé Banque)", cbj, index=min(2, len(cbj)-1))
+                    bj_cred = st.selectbox("Colonne Entrée / Crédit (Relevé Banque)", cbj, index=min(3, len(cbj)-1))
+                with mc2:
+                    clj = list(df_lj.columns)
+                    lj_lib = st.selectbox("Colonne Libellé / Tiers (Logiciel)", clj, index=min(1, len(clj)-1))
+                    lj_deb = st.selectbox("Colonne Encaissement / Débit (Logiciel)", clj, index=min(2, len(clj)-1))
+                    lj_cred = st.selectbox("Colonne Paiement émis / Crédit (Logiciel)", clj, index=min(3, len(clj)-1))
+
+                if st.button("⚖️ Calculer le Solde Réel Disponible de Décision", type="primary"):
+                    bq_sorties = df_bj[bj_deb].apply(nettoyer_montant).tolist()
+
+                    log_df = pd.DataFrame({
+                        'Opération': df_lj[lj_lib].astype(str),
+                        'Encaissement': df_lj[lj_deb].apply(nettoyer_montant),
+                        'Paiement_Emis': df_lj[lj_cred].apply(nettoyer_montant)
+                    })
+                    log_df = log_df[(log_df['Encaissement'] > 0) | (log_df['Paiement_Emis'] > 0)].copy()
+
+                    paiements_non_debites = []
+                    bq_sorties_dispo = list(bq_sorties)
+                    for idx, r in log_df[log_df['Paiement_Emis'] > 0].iterrows():
+                        mnt = r['Paiement_Emis']
+                        trouve = False
+                        for b_val in bq_sorties_dispo:
+                            if abs(b_val - mnt) < 1:
+                                bq_sorties_dispo.remove(b_val)
+                                trouve = True
+                                break
+                        if not trouve:
+                            paiements_non_debites.append({'Opération en cours (Logiciel)': r['Opération'], 'Montant Provisionné (FCFA)': mnt})
+
+                    total_prov_cheques = sum(x['Montant Provisionné (FCFA)'] for x in paiements_non_debites)
+                    solde_dispo_final = solde_jour_bq - total_prov_cheques - prov_traites_manuel
+
+                    st.divider()
+                    k1, k2, k3, k4 = st.columns(4)
+                    k1.metric("Solde Banque Réel (Jour)", f"{solde_jour_bq:,.0f} FCFA".replace(",", " "))
+                    k2.metric("(-) Chèques/Vrt émis non débités", f"- {total_prov_cheques:,.0f} FCFA".replace(",", " "))
+                    k3.metric("(-) Provision Traites à venir", f"- {prov_traites_manuel:,.0f} FCFA".replace(",", " "))
+                    k4.metric("= SOLDE RÉEL DISPONIBLE", f"{solde_dispo_final:,.0f} FCFA".replace(",", " "))
+
+                    if solde_dispo_final > 0:
+                        st.success(f"🟢 **FEU VERT ({nom_banque_tr}) :** Vous pouvez engager jusqu'à **{solde_dispo_final:,.0f} FCFA** de nouveaux paiements sans risque de découvert.".replace(",", " "))
+                    else:
+                        st.error(f"🔴 **FEU ROUGE ({nom_banque_tr}) :** Déficit prévisionnel de **{solde_dispo_final:,.0f} FCFA** une fois les chèques émis et traites couverts. Bloquez les paiements ou faites un nivellement.".replace(",", " "))
+
+                    if paiements_non_debites:
+                        st.subheader("Détail des paiements saisis dans le logiciel en attente de débit bancaire")
+                        st.dataframe(pd.DataFrame(paiements_non_debites), use_container_width=True)
+
+    else:
+        fichier_treso = st.file_uploader("Importer votre Classeur Excel Multi-Banques (.xlsx)", type=["xlsx", "xls"], key="treso_xl")
+        if fichier_treso:
+            xl = pd.ExcelFile(fichier_treso)
+            resume_banques = []
+            traites_en_cours = pd.DataFrame()
+            for nom_feuille in xl.sheet_names:
+                df_raw = pd.read_excel(xl, sheet_name=nom_feuille, header=None)
+                texte_haut = " ".join(df_raw.head(6).fillna('').astype(str).values.flatten()).upper()
+                if "BANQUE" in texte_haut and "Date Banque" in " ".join(df_raw.head(10).fillna('').astype(str).values.flatten()):
+                    header_idx = next((i for i, row in df_raw.head(12).iterrows() if "Date" in [str(x).strip() for x in row.values]), None)
+                    if header_idx is not None:
+                        df_bq = pd.read_excel(xl, sheet_name=nom_feuille, header=header_idx)
+                        if 'Débit' in df_bq.columns and 'Crédit' in df_bq.columns:
+                            df_bq['Deb_Num'] = df_bq['Débit'].apply(nettoyer_montant)
+                            df_bq['Cred_Num'] = df_bq['Crédit'].apply(nettoyer_montant)
+                            ops = df_bq[(df_bq['Deb_Num'] > 0) | (df_bq['Cred_Num'] > 0)].copy()
+                            solde_compta_calc = ops['Deb_Num'].sum() - ops['Cred_Num'].sum()
+                            if 'Date Banque' in ops.columns:
+                                mask_bq = ops['Date Banque'].notna() & (ops['Date Banque'].astype(str).str.strip() != '') & (ops['Date Banque'].astype(str).str.lower() != 'nan')
+                                solde_bq_reel = ops[mask_bq]['Deb_Num'].sum() - ops[mask_bq]['Cred_Num'].sum()
+                                chq_non_deb = ops[~mask_bq]['Cred_Num'].sum()
+                            else:
+                                solde_bq_reel = solde_compta_calc
+                                chq_non_deb = 0.0
+                            resume_banques.append({
+                                "Compte Bancaire": nom_feuille,
+                                "Solde Banque Réel": solde_bq_reel,
+                                "(-) Chèques/Vrt en cours": chq_non_deb,
+                                "Solde Trésorerie Dispo": solde_compta_calc
+                            })
+                if "TRAITE" in nom_feuille.upper():
+                    for i, row in df_raw.head(20).iterrows():
+                        vals = [str(x).strip() for x in row.values]
+                        if "Fournisseur" in vals and "PAYÉ" in vals:
+                            df_tr = pd.read_excel(xl, sheet_name=nom_feuille, header=i)
+                            df_tr['Montant_Abs'] = df_tr['Montant_XOF'].apply(nettoyer_montant)
+                            traites_en_cours = df_tr[(df_tr['PAYÉ'].astype(str).str.upper().str.strip() == 'NON') & (df_tr['Montant_Abs'] > 0)].copy()
+                            break
+
+            if resume_banques:
+                df_res = pd.DataFrame(resume_banques)
+                total_tr = traites_en_cours['Montant_Abs'].sum() if not traites_en_cours.empty else 0.0
+                net_global = df_res["Solde Trésorerie Dispo"].sum() - total_tr
+                m1, m2, m3 = st.columns(3)
+                m1.metric("Solde Trésorerie Multi-Banques", f"{df_res['Solde Trésorerie Dispo'].sum():,.0f} FCFA".replace(",", " "))
+                m2.metric("(-) Provision Traites Non Payées", f"- {total_tr:,.0f} FCFA".replace(",", " "))
+                m3.metric("= Capacité Réelle Nette", f"{net_global:,.0f} FCFA".replace(",", " "))
+                st.dataframe(df_res, use_container_width=True)
+
+# ------------------------------------------------------------------------------
+# ONGLET 4 : DÉCLARATION DE TVA (18 %)
+# ------------------------------------------------------------------------------
+with onglet4:
+    st.header("Préparation Déclaration de TVA (SYSCOHADA - 18 %)")
+    fichier_tva = st.file_uploader("Importer la Balance Générale ou le Grand Livre (Excel, CSV)", type=["xlsx", "xls", "csv"], key="tva")
+    credit_anterieur = st.number_input("Crédit de TVA antérieur à reporter (FCFA)", min_value=0.0, value=0.0, step=1000.0)
 
     if fichier_tva:
-        if fichier_tva.name.endswith('.csv'):
-            df_tva = pd.read_csv(fichier_tva, sep=None, engine='python')
-        else:
-            df_tva = pd.read_excel(fichier_tva)
-
+        df_tva = lire_fichier_universel(fichier_tva)
         cols_t = list(df_tva.columns)
-        tc1, tc2, tc3, tc4 = st.columns(4)
+        tc1, tc2, tc3 = st.columns(3)
         with tc1:
-            col_compte = st.selectbox("Colonne Numéro de Compte", cols_t, index=0)
+            col_compte = st.selectbox("Numéro de Compte", cols_t, index=0)
         with tc2:
-            col_intitule = st.selectbox("Colonne Intitulé / Libellé", cols_t, index=min(1, len(cols_t)-1))
+            col_t_deb = st.selectbox("Débit / Solde Débiteur", cols_t, index=min(2, len(cols_t)-1))
         with tc3:
-            col_t_deb = st.selectbox("Colonne Débit (ou Solde Débiteur)", cols_t, index=min(2, len(cols_t)-1))
-        with tc4:
-            col_t_cred = st.selectbox("Colonne Crédit (ou Solde Créditeur)", cols_t, index=min(3, len(cols_t)-1))
+            col_t_cred = st.selectbox("Crédit / Solde Créditeur", cols_t, index=min(3, len(cols_t)-1))
 
-        if st.button("🧮 Calculer la Déclaration de TVA", type="primary"):
+        if st.button("🧮 Calculer la TVA", type="primary"):
             df_tva['Compte_Str'] = df_tva[col_compte].astype(str).str.strip()
-            df_tva['Mnt_Debit'] = df_tva[col_t_deb].apply(nettoyer_montant)
-            df_tva['Mnt_Credit'] = df_tva[col_t_cred].apply(nettoyer_montant)
+            df_tva['D'] = df_tva[col_t_deb].apply(nettoyer_montant)
+            df_tva['C'] = df_tva[col_t_cred].apply(nettoyer_montant)
+            tva_coll = (df_tva[df_tva['Compte_Str'].str.startswith('443')]['C'] - df_tva[df_tva['Compte_Str'].str.startswith('443')]['D']).sum()
+            tva_ded = (df_tva[df_tva['Compte_Str'].str.startswith('445')]['D'] - df_tva[df_tva['Compte_Str'].str.startswith('445')]['C']).sum()
+            tva_nette = tva_coll - tva_ded - credit_anterieur
 
-            lignes_443 = df_tva[df_tva['Compte_Str'].str.startswith('443')]
-            lignes_445 = df_tva[df_tva['Compte_Str'].str.startswith('445')]
-            lignes_ca = df_tva[df_tva['Compte_Str'].str.startswith('70')]
-
-            tva_collectee = (lignes_443['Mnt_Credit'] - lignes_443['Mnt_Debit']).sum()
-            tva_deductible = (lignes_445['Mnt_Debit'] - lignes_445['Mnt_Credit']).sum()
-            ca_ht = (lignes_ca['Mnt_Credit'] - lignes_ca['Mnt_Debit']).sum()
-
-            tva_brute = tva_collectee - tva_deductible
-            tva_nette = tva_brute - credit_anterieur
-
-            st.divider()
             k1, k2, k3 = st.columns(3)
-            k1.metric("TVA Collectée (Comptes 443)", f"{tva_collectee:,.0f} FCFA".replace(",", " "))
-            k2.metric("TVA Déductible (Comptes 445)", f"{tva_deductible:,.0f} FCFA".replace(",", " "))
-            k3.metric("Chiffre d'Affaires HT (Comptes 70)", f"{ca_ht:,.0f} FCFA".replace(",", " "))
+            k1.metric("TVA Collectée (443)", f"{tva_coll:,.0f} FCFA".replace(",", " "))
+            k2.metric("TVA Déductible (445)", f"{tva_ded:,.0f} FCFA".replace(",", " "))
+            k3.metric("TVA Nette à Payer / (Crédit)", f"{tva_nette:,.0f} FCFA".replace(",", " "))
 
-            if ca_ht > 0:
-                tva_theorique = ca_ht * 0.18
-                ecart_tva = abs(tva_theorique - tva_collectee)
-                if ecart_tva > 100:
-                    st.warning(f"⚠️ **Point de vigilance :** 18 % de votre CA HT ({ca_ht:,.0f} FCFA) donne **{tva_theorique:,.0f} FCFA**, alors que votre compte 443 affiche **{tva_collectee:,.0f} FCFA**. Vérifiez si vous avez des ventes exonérées de TVA ou des encaissements d'acomptes.".replace(",", " "))
-                else:
-                    st.success("✅ **Cohérence validée :** Votre TVA collectée correspond exactement à 18 % de votre Chiffre d'Affaires HT.")
+# ------------------------------------------------------------------------------
+# ONGLET 5 : AUTOMATISATION DES ÉTATS FINANCIERS SYSCOHADA (BILAN & RÉSULTAT)
+# ------------------------------------------------------------------------------
+with onglet5:
+    st.header("📈 Générateur Automatique d'États Financiers SYSCOHADA (PME / PMI)")
+    st.write("Importez la **Balance Générale de clôture** (issue de Primavera, Sage, Odoo, Ciel...) pour générer instantanément les grands postes du **Compte de Résultat** et du **Bilan**.")
 
-            st.subheader("Résultat de la Déclaration")
-            if tva_nette > 0:
-                st.error(f"💰 **TVA NETTE À PAYER : {tva_nette:,.0f} FCFA** (À déclarer et payer avant le 15 du mois suivant)".replace(",", " "))
-                st.info("📝 **Écriture de centralisation à passer en fin de mois :** Débit 443 (TVA facturée) / Crédit 445 (TVA récupérable) + Crédit 4441 (État, TVA due).")
-            else:
-                credit_a_reporter = abs(tva_nette)
-                st.success(f"🟢 **CRÉDIT DE TVA À REPORTER : {credit_a_reporter:,.0f} FCFA** (Aucun paiement à effectuer ce mois-ci)".replace(",", " "))
-                st.info("📝 **Écriture de centralisation à passer en fin de mois :** Débit 443 (TVA facturée) + Débit 4449 (État, crédit de TVA à reporter) / Crédit 445 (TVA récupérable).")
+    f_bal = st.file_uploader("Importer la Balance Générale (Excel ou CSV)", type=["xlsx", "xls", "csv"], key="bal_ef")
+    if f_bal:
+        df_bal = lire_fichier_universel(f_bal)
+        cb = list(df_bal.columns)
+        b1, b2, b3 = st.columns(3)
+        with b1:
+            b_cpt = st.selectbox("Colonne Compte SYSCOHADA", cb, index=0)
+        with b2:
+            b_sd = st.selectbox("Colonne Solde Débiteur (ou Débit)", cb, index=min(2, len(cb)-1))
+        with b3:
+            b_sc = st.selectbox("Colonne Solde Créditeur (ou Crédit)", cb, index=min(3, len(cb)-1))
 
+        if st.button("📊 Générer le Compte de Résultat & le Bilan Synthétique", type="primary"):
+            df_bal['Cpt'] = df_bal[b_cpt].astype(str).str.strip()
+            df_bal['SD'] = df_bal[b_sd].apply(nettoyer_montant)
+            df_bal['SC'] = df_bal[b_sc].apply(nettoyer_montant)
+
+            ca_70 = (df_bal[df_bal['Cpt'].str.startswith('70')]['SC'] - df_bal[df_bal['Cpt'].str.startswith('70')]['SD']).sum()
+            autres_prod_7 = (df_bal[df_bal['Cpt'].str.startswith(('71', '72', '73', '75', '77', '78'))]['SC'] - df_bal[df_bal['Cpt'].str.startswith(('71', '72', '73', '75', '77', '78'))]['SD']).sum()
+            achats_60_61 = (df_bal[df_bal['Cpt'].str.startswith(('60', '61'))]['SD'] - df_bal[df_bal['Cpt'].str.startswith(('60', '61'))]['SC']).sum()
+            services_ext_62_63 = (df_bal[df_bal['Cpt'].str.startswith(('62', '63'))]['SD'] - df_bal[df_bal['Cpt'].str.startswith(('62', '63'))]['SC']).sum()
+            impots_taxes_64 = (df_bal[df_bal['Cpt'].str.startswith('64')]['SD'] - df_bal[df_bal['Cpt'].str.startswith('64')]['SC']).sum()
+            salaires_66 = (df_bal[df_bal['Cpt'].str.startswith('66')]['SD'] - df_bal[df_bal['Cpt'].str.startswith('66')]['SC']).sum()
+            autres_charges_65_67_68 = (df_bal[df_bal['Cpt'].str.startswith(('65', '67', '68', '69'))]['SD'] - df_bal[df_bal['Cpt'].str.startswith(('65', '67', '68', '69'))]['SC']).sum()
+
+            valeur_ajoutee = (ca_70 + autres_prod_7) - (achats_60_61 + services_ext_62_63)
+            ebe = valeur_ajoutee - impots_taxes_64 - salaires_66
+            resultat_net = ebe - autres_charges_65_67_68
+
+            actif_immo = (df_bal[df_bal['Cpt'].str.startswith('2')]['SD'] - df_bal[df_bal['Cpt'].str.startswith('2')]['SC']).sum()
+            stocks = (df_bal[df_bal['Cpt'].str.startswith('3')]['SD'] - df_bal[df_bal['Cpt'].str.startswith('3')]['SC']).sum()
+            creances_actif = df_bal[df_bal['Cpt'].str.startswith('4')]['SD'].sum()
+            treso_actif = df_bal[df_bal['Cpt'].str.startswith('5')]['SD'].sum()
+            total_actif = actif_immo + stocks + creances_actif + treso_actif
+
+            capitaux_propres = (df_bal[df_bal['Cpt'].str.startswith('1')]['SC'] - df_bal[df_bal['Cpt'].str.startswith('1')]['SD']).sum() + resultat_net
+            dettes_passif = df_bal[df_bal['Cpt'].str.startswith('4')]['SC'].sum()
+            treso_passif = df_bal[df_bal['Cpt'].str.startswith('5')]['SC'].sum()
+            total_passif = capitaux_propres + dettes_passif + treso_passif
+
+            st.subheader("1. Soldes Intermédiaires de Gestion & Résultat Net")
+            r1, r2, r3, r4 = st.columns(4)
+            r1.metric("Chiffre d'Affaires (70)", f"{ca_70:,.0f} FCFA".replace(",", " "))
+            r2.metric("Valeur Ajoutée (VA)", f"{valeur_ajoutee:,.0f} FCFA".replace(",", " "))
+            r3.metric("Excédent Brut d'Exploitation (EBE)", f"{ebe:,.0f} FCFA".replace(",", " "))
+            r4.metric("Résultat Net Comptable", f"{resultat_net:,.0f} FCFA".replace(",", " "))
+
+            st.subheader("2. Équilibre du Bilan SYSCOHADA")
+            b_col1, b_col2 = st.columns(2)
+            with b_col1:
+                st.dataframe(pd.DataFrame([
+                    {"Poste ACTIF": "Actif Immobilisé (Classe 2)", "Montant (FCFA)": actif_immo},
+                    {"Poste ACTIF": "Stocks (Classe 3)", "Montant (FCFA)": stocks},
+                    {"Poste ACTIF": "Créances Clients & Débiteurs (Classe 4)", "Montant (FCFA)": creances_actif},
+                    {"Poste ACTIF": "Trésorerie-Actif (Classe 5)", "Montant (FCFA)": treso_actif},
+                    {"Poste ACTIF": "TOTAL ACTIF", "Montant (FCFA)": total_actif}
+                ]), use_container_width=True)
+            with b_col2:
+                st.dataframe(pd.DataFrame([
+                    {"Poste PASSIF": "Capitaux Propres & Résultat (Classe 1 + Résultat)", "Montant (FCFA)": capitaux_propres},
+                    {"Poste PASSIF": "Dettes Fournisseurs, Fiscales & Sociales (Classe 4)", "Montant (FCFA)": dettes_passif},
+                    {"Poste PASSIF": "Trésorerie-Passif / Découverts (Classe 5)", "Montant (FCFA)": treso_passif},
+                    {"Poste PASSIF": "TOTAL PASSIF", "Montant (FCFA)": total_passif}
+                ]), use_container_width=True)
