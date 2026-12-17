@@ -9,7 +9,7 @@ st.set_page_config(page_title="Suite Financière & Comptable SYSCOHADA", layout=
 # ==============================================================================
 # 1. PROTECTION PAR MOT DE PASSE À L'OUVERTURE
 # ==============================================================================
-MOT_DE_PASSE_ACCES = "SYSCOHADA2026"
+MOT_DE_PASSE_ACCES = st.secrets["MOT_DE_PASSE"]
 
 if "authentifie" not in st.session_state:
     st.session_state["authentifie"] = False
