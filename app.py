@@ -30,6 +30,7 @@ if not st.session_state["authentifie"]:
 
 with st.sidebar:
     st.success("🟢 Session sécurisée active")
+    pays_actif = st.radio("🌍 Pays :", ["🇸🇳 Sénégal (DGID / IPRES)", "🇨🇮 Côte d'Ivoire (DGI / CNPS)"])
     st.info("💡 **Confidentialité :** Vos fichiers sont traités en mémoire vive et supprimés dès la fermeture.")
     if st.button("🔒 Verrouiller / Déconnexion"):
         st.session_state["authentifie"] = False
@@ -338,12 +339,16 @@ def generer_pdf_rapprochement_tiers(nom_ent, nom_tiers, date_arrete, synthese_ro
     pdf.cell(95, 6, nettoyer_texte_pdf(f"Visa Partenaire ({nom_tiers})"), border=0, ln=True, align="R")
     return bytes(pdf.output())
 
-onglet1, onglet2, onglet3, onglet4, onglet5 = st.tabs([
-    "🏦 1. Rapprochement Bancaire (8 Rubriques & N-1)",
-    "🤝 2. Rapprochement Expert Tiers (PDF & Excel)",
-    "💼 3. Trésorerie & Provisions",
-    "🧾 4. Déclaration TVA (18 %)",
-    "📈 5. États Financiers SYSCOHADA"
+onglet1, onglet2, onglet3, onglet4, onglet5, onglet6, onglet7, onglet8, onglet9 = st.tabs([
+    "🏦 1. Banque",
+    "🤝 2. Tiers",
+    "💼 3. Trésorerie",
+    "📸 4. Saisie OCR",
+    "📄 5. Facturation PDF",
+    "🧾 6. Fiscalité",
+    "👥 7. Paie & OD",
+    "🏗️ 8. Immobilisations",
+    "📈 9. Bilans & TFT"
 ])
 with onglet1:
     st.header("🏦 État de Rapprochement Bancaire Officiel (Format 8 Rubriques)")
@@ -846,41 +851,348 @@ with onglet3:
                 st.dataframe(pd.DataFrame(resume_banques), use_container_width=True)
 
 with onglet4:
-    st.header("Préparation Déclaration de TVA (SYSCOHADA - 18 %)")
-    fichier_tva = st.file_uploader("Importer la Balance Générale ou le Grand Livre (Excel, CSV)", type=["xlsx", "xls", "csv"], key="tva")
-    credit_anterieur = st.number_input("Crédit de TVA antérieur à reporter (FCFA)", min_value=0.0, value=0.0, step=1000.0)
-    if fichier_tva:
-        df_tva = lire_un_fichier(fichier_tva)
-        cols_t = list(df_tva.columns)
-        tc1, tc2, tc3 = st.columns(3)
-        with tc1:
-            col_compte = st.selectbox("Numéro de Compte", cols_t, index=0)
-        with tc2:
-            col_t_deb = st.selectbox("Débit / Solde Débiteur", cols_t, index=trouver_index_colonne(cols_t, ['débit', 'debit'], 2))
-        with tc3:
-            col_t_cred = st.selectbox("Crédit / Solde Créditeur", cols_t, index=trouver_index_colonne(cols_t, ['crédit', 'credit'], 3))
-        if st.button("🧮 Calculer & Vérifier la TVA", type="primary"):
-            df_tva['Compte_Str'] = df_tva[col_compte].astype(str).str.strip()
-            df_tva['D'] = df_tva[col_t_deb].apply(nettoyer_montant)
-            df_tva['C'] = df_tva[col_t_cred].apply(nettoyer_montant)
-            tva_coll = (df_tva[df_tva['Compte_Str'].str.startswith('443')]['C'] - df_tva[df_tva['Compte_Str'].str.startswith('443')]['D']).sum()
-            tva_ded = (df_tva[df_tva['Compte_Str'].str.startswith('445')]['D'] - df_tva[df_tva['Compte_Str'].str.startswith('445')]['C']).sum()
-            ca_70 = (df_tva[df_tva['Compte_Str'].str.startswith('70')]['C'] - df_tva[df_tva['Compte_Str'].str.startswith('70')]['D']).sum()
-            tva_nette = tva_coll - tva_ded - credit_anterieur
-            k1, k2, k3 = st.columns(3)
-            k1.metric("TVA Collectée (443)", f"{tva_coll:,.0f} FCFA".replace(",", " "))
-            k2.metric("TVA Déductible (445)", f"{tva_ded:,.0f} FCFA".replace(",", " "))
-            k3.metric("TVA Nette à Payer / (Crédit)", f"{tva_nette:,.0f} FCFA".replace(",", " "))
-            if ca_70 > 0:
-                ecart_coh = abs((ca_70 * 0.18) - tva_coll)
-                if ecart_coh < 100:
-                    st.success("✅ **Preuve de cohérence validée :** TVA collectée (443) = 18 % du Chiffre d'Affaires HT (70).")
-                else:
-                    st.warning(f"⚠️ **Écart de cohérence TVA : {ecart_coh:,.0f} FCFA** entre (CA HT × 18 %) et le compte 443.".replace(",", " "))
+    st.header(f"📸 Numérisation & Comptabilisation Automatique (SYSCOHADA) — {pays_actif}")
+    st.caption("Importez une facture scannée (PDF, Photo JPG/PNG) : l'application extrait la date, le numéro, le HT, la TVA (18 %) et génère l'écriture prête à exporter vers Primavera, Sage ou Odoo.")
 
+    col_ocr1, col_ocr2 = st.columns([1, 1])
+    with col_ocr1:
+        type_piece = st.selectbox("Type de pièce numérisée :", [
+            "🛒 Facture d'Achat / Fournisseur (Journal AC - Compte 60/61/62 -> 401)",
+            "💰 Facture de Vente / Client (Journal VE - Compte 411 -> 70)",
+            "💵 Pièce de Caisse / Reçu Espèces (Journal CA - Compte 571)",
+            "🏦 Avis de Débit / Crédit Bancaire (Journal BQ - Compte 521)"
+        ])
+        fichier_scan = st.file_uploader("Déposer la facture ou le reçu numérisé (PDF, JPG, PNG)", type=["pdf", "jpg", "jpeg", "png"], key="scan_piece")
+
+    texte_extrait = ""
+    montant_ttc_detecte = 0.0
+    date_detectee = datetime.now().strftime("%d/%m/%Y")
+    num_piece_detecte = "FAC-001"
+
+    if fichier_scan:
+        if fichier_scan.name.lower().endswith('.pdf'):
+            with pdfplumber.open(fichier_scan) as pdf:
+                for p in pdf.pages:
+                    t = p.extract_text()
+                    if t:
+                        texte_extrait += t + "\n"
+        else:
+            from PIL import Image
+            import pytesseract
+            img = Image.open(fichier_scan)
+            st.image(img, caption="Aperçu de la pièce numérisée", width=300)
+            try:
+                texte_extrait = pytesseract.image_to_string(img)
+            except:
+                texte_extrait = ""
+
+        m_dates = re.findall(r'\b(\d{2}[/-]\d{2}[/-]\d{4})\b', texte_extrait)
+        if m_dates:
+            date_detectee = m_dates[0]
+
+        m_nums = re.findall(r'(?:facture|fac|n°|no|ref)[\s:.-]*([A-Z0-9/-]{3,15})', texte_extrait, re.IGNORECASE)
+        if m_nums:
+            num_piece_detecte = m_nums[0]
+
+        tous_mnts = re.findall(r'\b\d{1,3}(?:[\s\xa0.,]\d{3})+(?:[.,]\d{2})?\b', texte_extrait)
+        valeurs_num = [nettoyer_montant(x) for x in tous_mnts if nettoyer_montant(x) > 100]
+        if valeurs_num:
+            montant_ttc_detecte = max(valeurs_num)
+
+    with col_ocr2:
+        st.subheader("Vérification & Validation des données extraites")
+        c_date_p = st.text_input("Date de la pièce", value=date_detectee)
+        c_num_p = st.text_input("N° Pièce / Facture", value=num_piece_detecte)
+        c_tiers_p = st.text_input("Nom du Fournisseur / Client / Motif", value="Tiers / Fournisseur")
+        c_ttc_p = st.number_input("Montant TTC détecté (FCFA)", min_value=0.0, value=float(montant_ttc_detecte), step=1000.0)
+        avec_tva = st.checkbox("Facture soumise à la TVA récupérable / collectée (18 %)", value=True)
+
+        if avec_tva:
+            ht_calc = round(c_ttc_p / 1.18, 0)
+            tva_calc = c_ttc_p - ht_calc
+        else:
+            ht_calc = c_ttc_p
+            tva_calc = 0.0
+
+        st.info(f"💡 **Ventilation calculée :** Base HT = **{ht_calc:,.0f} FCFA** | TVA (18 %) = **{tva_calc:,.0f} FCFA** | TTC = **{c_ttc_p:,.0f} FCFA**".replace(",", " "))
+
+    if "ecritures_saisies" not in st.session_state:
+        st.session_state["ecritures_saisies"] = []
+
+    if st.button("✅ Générer et Ajouter l'Écriture au Brouillard Comptable", type="primary"):
+        if "Achat" in type_piece:
+            lignes = [{"Date": c_date_p, "Journal": "AC", "N° Pièce": c_num_p, "Compte": "601000", "Libellé": f"Achat {c_tiers_p} - {c_num_p}", "Débit": ht_calc, "Crédit": 0.0}]
+            if tva_calc > 0:
+                lignes.append({"Date": c_date_p, "Journal": "AC", "N° Pièce": c_num_p, "Compte": "445200", "Libellé": f"TVA déductible {c_tiers_p}", "Débit": tva_calc, "Crédit": 0.0})
+            lignes.append({"Date": c_date_p, "Journal": "AC", "N° Pièce": c_num_p, "Compte": "401000", "Libellé": f"Fournisseur {c_tiers_p} - {c_num_p}", "Débit": 0.0, "Crédit": c_ttc_p})
+        elif "Vente" in type_piece:
+            lignes = [
+                {"Date": c_date_p, "Journal": "VE", "N° Pièce": c_num_p, "Compte": "411000", "Libellé": f"Client {c_tiers_p} - {c_num_p}", "Débit": c_ttc_p, "Crédit": 0.0},
+                {"Date": c_date_p, "Journal": "VE", "N° Pièce": c_num_p, "Compte": "701000", "Libellé": f"Vente {c_tiers_p} - {c_num_p}", "Débit": 0.0, "Crédit": ht_calc},
+            ]
+            if tva_calc > 0:
+                lignes.append({"Date": c_date_p, "Journal": "VE", "N° Pièce": c_num_p, "Compte": "443100", "Libellé": f"TVA collectée {c_tiers_p}", "Débit": 0.0, "Crédit": tva_calc})
+        elif "Caisse" in type_piece:
+            lignes = [
+                {"Date": c_date_p, "Journal": "CA", "N° Pièce": c_num_p, "Compte": "605000", "Libellé": f"Dépense caisse : {c_tiers_p}", "Débit": ht_calc, "Crédit": 0.0},
+                {"Date": c_date_p, "Journal": "CA", "N° Pièce": c_num_p, "Compte": "571000", "Libellé": f"Règlement espèces {c_tiers_p}", "Débit": 0.0, "Crédit": c_ttc_p},
+            ]
+            if tva_calc > 0:
+                lignes.insert(1, {"Date": c_date_p, "Journal": "CA", "N° Pièce": c_num_p, "Compte": "445400", "Libellé": f"TVA caisse {c_tiers_p}", "Débit": tva_calc, "Crédit": 0.0})
+        else:
+            lignes = [
+                {"Date": c_date_p, "Journal": "BQ", "N° Pièce": c_num_p, "Compte": "401000", "Libellé": f"Règlement banque {c_tiers_p}", "Débit": c_ttc_p, "Crédit": 0.0},
+                {"Date": c_date_p, "Journal": "BQ", "N° Pièce": c_num_p, "Compte": "521000", "Libellé": f"Mouvement banque {c_tiers_p}", "Débit": 0.0, "Crédit": c_ttc_p},
+            ]
+        st.session_state["ecritures_saisies"].extend(lignes)
+        st.success("✅ Écriture ajoutée au brouillard comptable !")
+
+    if st.session_state["ecritures_saisies"]:
+        st.subheader("📒 Brouillard des Écritures Générées (Prêt à exporter)")
+        df_brouillard = pd.DataFrame(st.session_state["ecritures_saisies"])
+        st.dataframe(df_brouillard, use_container_width=True)
+        tot_d_br = df_brouillard["Débit"].sum()
+        tot_c_br = df_brouillard["Crédit"].sum()
+        st.caption(f"⚖️ **Preuve d'équilibre du journal :** Total Débit = {tot_d_br:,.0f} FCFA | Total Crédit = {tot_c_br:,.0f} FCFA | Écart = {(tot_d_br - tot_c_br):,.0f} FCFA".replace(",", " "))
+
+        b_ex_br, b_vid_br = st.columns(2)
+        buf_br = io.BytesIO()
+        with pd.ExcelWriter(buf_br, engine='openpyxl') as writer:
+            df_brouillard.to_excel(writer, sheet_name='Import_Comptable_SYSCOHADA', index=False)
+        with b_ex_br:
+            st.download_button("📥 Exporter le Journal vers Primavera / Sage / Odoo (.xlsx)", data=buf_br.getvalue(), file_name="Brouillard_Ecritures_SYSCOHADA.xlsx", mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", type="primary")
+        with b_vid_br:
+            if st.button("🗑️ Vider le brouillard"):
+                st.session_state["ecritures_saisies"] = []
+                st.rerun()
 with onglet5:
-    st.header("📈 Générateur Automatique d'États Financiers SYSCOHADA")
-    f_bal = st.file_uploader("Importer la Balance Générale (Excel ou CSV)", type=["xlsx", "xls", "csv"], key="bal_ef")
+    st.header(f"📄 Émission de Factures & Devis Officiels (PDF + Écriture Auto) — {pays_actif}")
+    st.caption("Idéal pour les PME/PMI sans logiciel de facturation : émettez des factures PDF conformes (NINEA / NCC, TVA 18 %) et enregistrez-les automatiquement dans le journal des ventes.")
+
+    f1, f2 = st.columns(2)
+    with f1:
+        st.subheader("1. Émetteur (Votre Entreprise)")
+        em_nom = st.text_input("Raison Sociale Émetteur", value="MA PME SARL")
+        label_id_fisc = "NINEA & RC (Sénégal)" if "Sénégal" in pays_actif else "NCC & RCCM (Côte d'Ivoire)"
+        em_fisc = st.text_input(label_id_fisc, value="NINEA : 009876543 2G3 | RC : SN-DKR-2024-B-1234")
+        em_adr = st.text_input("Adresse & Téléphone", value="Yoff, Dakar - Sénégal | Tél : +221 77 000 00 00")
+    with f2:
+        st.subheader("2. Client & Références Pièce")
+        cl_nom = st.text_input("Nom / Raison Sociale Client", value="CLIENT ENTREPRISE SA")
+        cl_fisc = st.text_input("NINEA / NCC Client (Optionnel)", value="")
+        type_doc_em = st.selectbox("Type de document", ["FACTURE", "FACTURE PROFORMA / DEVIS"])
+        num_fact_em = st.text_input("N° Facture", value=f"FA-{datetime.now().strftime('%Y')}-001")
+        date_fact_em = st.text_input("Date d'émission", value=datetime.now().strftime("%d/%m/%Y"))
+
+    st.subheader("3. Lignes de Prestations / Articles")
+    if "lignes_facture_em" not in st.session_state:
+        st.session_state["lignes_facture_em"] = [{"Désignation": "Prestation de services / Conseil", "Quantité": 1.0, "Prix Unitaire HT": 500000.0}]
+
+    df_lignes_edit = st.data_editor(pd.DataFrame(st.session_state["lignes_facture_em"]), num_rows="dynamic", use_container_width=True)
+    tva_fact_em = st.checkbox("Appliquer la TVA légale (18 %)", value=True, key="tva_em")
+
+    total_ht_em = (df_lignes_edit["Quantité"].fillna(0) * df_lignes_edit["Prix Unitaire HT"].fillna(0)).sum()
+    total_tva_em = round(total_ht_em * 0.18, 0) if tva_fact_em else 0.0
+    total_ttc_em = total_ht_em + total_tva_em
+
+    m_em1, m_em2, m_em3 = st.columns(3)
+    m_em1.metric("Total Hors Taxes (HT)", f"{total_ht_em:,.0f} FCFA".replace(",", " "))
+    m_em2.metric("TVA (18 %)", f"{total_tva_em:,.0f} FCFA".replace(",", " "))
+    m_em3.metric("NET À PAYER (TTC)", f"{total_ttc_em:,.0f} FCFA".replace(",", " "))
+
+    col_act1, col_act2 = st.columns(2)
+    with col_act1:
+        pdf_f = FPDF()
+        pdf_f.add_page()
+        pdf_f.set_font("Helvetica", "B", 15)
+        pdf_f.cell(0, 10, nettoyer_texte_pdf(em_nom), ln=True)
+        pdf_f.set_font("Helvetica", "", 9)
+        pdf_f.cell(0, 5, nettoyer_texte_pdf(em_fisc), ln=True)
+        pdf_f.cell(0, 5, nettoyer_texte_pdf(em_adr), ln=True)
+        pdf_f.ln(8)
+        pdf_f.set_font("Helvetica", "B", 13)
+        pdf_f.set_fill_color(230, 238, 248)
+        pdf_f.cell(0, 9, nettoyer_texte_pdf(f"{type_doc_em} N° {num_fact_em}   |   Date : {date_fact_em}"), border=1, ln=True, fill=True)
+        pdf_f.ln(4)
+        pdf_f.set_font("Helvetica", "B", 10)
+        pdf_f.cell(0, 6, nettoyer_texte_pdf(f"Doit : {cl_nom}  {('(' + cl_fisc + ')') if cl_fisc else ''}"), ln=True)
+        pdf_f.ln(4)
+        pdf_f.set_font("Helvetica", "B", 9)
+        pdf_f.cell(100, 7, "Designation", border=1)
+        pdf_f.cell(25, 7, "Qte", border=1, align="C")
+        pdf_f.cell(32, 7, "P.U. HT", border=1, align="R")
+        pdf_f.cell(33, 7, "Total HT", border=1, align="R", ln=True)
+        pdf_f.set_font("Helvetica", "", 9)
+        for _, r in df_lignes_edit.iterrows():
+            q = float(r["Quantité"] or 0)
+            pu = float(r["Prix Unitaire HT"] or 0)
+            tot_l = q * pu
+            pdf_f.cell(100, 6.5, nettoyer_texte_pdf(str(r["Désignation"]))[:52], border=1)
+            pdf_f.cell(25, 6.5, f"{q:g}", border=1, align="C")
+            pdf_f.cell(32, 6.5, f"{pu:,.0f}".replace(",", " "), border=1, align="R")
+            pdf_f.cell(33, 6.5, f"{tot_l:,.0f}".replace(",", " "), border=1, align="R", ln=True)
+        pdf_f.ln(4)
+        pdf_f.set_font("Helvetica", "B", 10)
+        pdf_f.cell(157, 7, "Total Hors Taxes (HT) :", align="R")
+        pdf_f.cell(33, 7, f"{total_ht_em:,.0f} FCFA".replace(",", " "), border=1, align="R", ln=True)
+        pdf_f.cell(157, 7, "TVA (18 %) :", align="R")
+        pdf_f.cell(33, 7, f"{total_tva_em:,.0f} FCFA".replace(",", " "), border=1, align="R", ln=True)
+        pdf_f.cell(157, 8, "NET A PAYER (TTC) :", align="R")
+        pdf_f.cell(33, 8, f"{total_ttc_em:,.0f} FCFA".replace(",", " "), border=1, align="R", ln=True)
+
+        st.download_button(f"📄 Télécharger la {type_doc_em} en PDF (.pdf)", data=bytes(pdf_f.output()), file_name=f"{num_fact_em}.pdf", mime="application/pdf", type="primary")
+
+    with col_act2:
+        if type_doc_em == "FACTURE" and st.button("📒 Comptabiliser automatiquement cette Facture en Vente (VE)"):
+            if "ecritures_saisies" not in st.session_state:
+                st.session_state["ecritures_saisies"] = []
+            ecritures_vente = [
+                {"Date": date_fact_em, "Journal": "VE", "N° Pièce": num_fact_em, "Compte": "411000", "Libellé": f"Facture client {cl_nom} - {num_fact_em}", "Débit": total_ttc_em, "Crédit": 0.0},
+                {"Date": date_fact_em, "Journal": "VE", "N° Pièce": num_fact_em, "Compte": "701000", "Libellé": f"Vente {cl_nom} - {num_fact_em}", "Débit": 0.0, "Crédit": total_ht_em},
+            ]
+            if total_tva_em > 0:
+                ecritures_vente.append({"Date": date_fact_em, "Journal": "VE", "N° Pièce": num_fact_em, "Compte": "443100", "Libellé": f"TVA collectée {cl_nom}", "Débit": 0.0, "Crédit": total_tva_em})
+            st.session_state["ecritures_saisies"].extend(ecritures_vente)
+            st.success(f"✅ Facture {num_fact_em} comptabilisée automatiquement dans votre brouillard (Onglet 4) !")
+
+with onglet6:
+    st.header(f"🧾 Déclarations Fiscales Mensuelles — {pays_actif}")
+    sub_f1, sub_f2 = st.tabs(["1. Déclaration de TVA (18 %)", "2. Retenues à la Source (BRS / BNC / Loyers)"])
+
+    with sub_f1:
+        fichier_tva = st.file_uploader("Importer la Balance Générale ou le Grand Livre (Excel, CSV)", type=["xlsx", "xls", "csv"], key="tva")
+        credit_anterieur = st.number_input("Crédit de TVA antérieur à reporter (FCFA)", min_value=0.0, value=0.0, step=1000.0)
+        if fichier_tva:
+            df_tva = lire_un_fichier(fichier_tva)
+            cols_t = list(df_tva.columns)
+            tc1, tc2, tc3 = st.columns(3)
+            with tc1:
+                col_compte = st.selectbox("Numéro de Compte", cols_t, index=0)
+            with tc2:
+                col_t_deb = st.selectbox("Débit / Solde Débiteur", cols_t, index=trouver_index_colonne(cols_t, ['débit', 'debit'], 2))
+            with tc3:
+                col_t_cred = st.selectbox("Crédit / Solde Créditeur", cols_t, index=trouver_index_colonne(cols_t, ['crédit', 'credit'], 3))
+            if st.button("🧮 Calculer & Vérifier la TVA", type="primary"):
+                df_tva['Compte_Str'] = df_tva[col_compte].astype(str).str.strip()
+                df_tva['D'] = df_tva[col_t_deb].apply(nettoyer_montant)
+                df_tva['C'] = df_tva[col_t_cred].apply(nettoyer_montant)
+                tva_coll = (df_tva[df_tva['Compte_Str'].str.startswith('443')]['C'] - df_tva[df_tva['Compte_Str'].str.startswith('443')]['D']).sum()
+                tva_ded = (df_tva[df_tva['Compte_Str'].str.startswith('445')]['D'] - df_tva[df_tva['Compte_Str'].str.startswith('445')]['C']).sum()
+                ca_70 = (df_tva[df_tva['Compte_Str'].str.startswith('70')]['C'] - df_tva[df_tva['Compte_Str'].str.startswith('70')]['D']).sum()
+                tva_nette = tva_coll - tva_ded - credit_anterieur
+
+                k1, k2, k3 = st.columns(3)
+                k1.metric("TVA Collectée (443)", f"{tva_coll:,.0f} FCFA".replace(",", " "))
+                k2.metric("TVA Déductible (445)", f"{tva_ded:,.0f} FCFA".replace(",", " "))
+                k3.metric("TVA Nette à Payer / (Crédit)", f"{tva_nette:,.0f} FCFA".replace(",", " "))
+
+                if ca_70 > 0:
+                    ecart_coh = abs((ca_70 * 0.18) - tva_coll)
+                    if ecart_coh < 100:
+                        st.success("✅ **Preuve de cohérence validée :** TVA collectée (443) = 18 % du Chiffre d'Affaires HT (70).")
+                    else:
+                        st.warning(f"⚠️ **Écart de cohérence TVA : {ecart_coh:,.0f} FCFA** entre (CA HT × 18 %) et le compte 443.".replace(",", " "))
+
+                st.subheader("Écriture de Centralisation SYSCOHADA à passer")
+                if tva_nette > 0:
+                    st.code(f"Débit 443 (TVA Facturée) : {tva_coll:,.0f}\nCrédit 445 (TVA Récupérable) : {tva_ded:,.0f}\nCrédit 4441 (État, TVA due) : {tva_nette:,.0f}".replace(",", " "))
+                else:
+                    st.code(f"Débit 443 (TVA Facturée) : {tva_coll:,.0f}\nDébit 4449 (État, Crédit de TVA à reporter) : {abs(tva_nette):,.0f}\nCrédit 445 (TVA Récupérable) : {tva_ded:,.0f}".replace(",", " "))
+
+    with sub_f2:
+        st.subheader(f"Simulateur & Écriture de Retenue à la Source ({pays_actif})")
+        taux_defaut = 5.0 if "Sénégal" in pays_actif else 7.5
+        label_ret = "BRS / Retenue Prestataires & Loyers (5 % Sénégal)" if "Sénégal" in pays_actif else "Retenue BNC / Prestataires & Loyers (7,5 % Côte d'Ivoire)"
+        r1, r2, r3 = st.columns(3)
+        with r1:
+            nom_prest = st.text_input("Nom du Prestataire / Bailleur", value="Prestataire Services SARL")
+        with r2:
+            montant_brut_prest = st.number_input("Montant Honoraires / Loyer Brut (FCFA)", min_value=0.0, value=1000000.0, step=50000.0)
+        with r3:
+            taux_ret = st.number_input(f"Taux applicable (%) — {label_ret}", min_value=0.0, max_value=30.0, value=taux_defaut, step=0.5)
+
+        retenue_calc = montant_brut_prest * (taux_ret / 100.0)
+        net_a_payer_prest = montant_brut_prest - retenue_calc
+
+        m1, m2, m3 = st.columns(3)
+        m1.metric("Montant Brut Facturé", f"{montant_brut_prest:,.0f} FCFA".replace(",", " "))
+        m2.metric(f"Retenue État ({taux_ret} %)", f"{retenue_calc:,.0f} FCFA".replace(",", " "))
+        m3.metric("Net à Payer au Prestataire", f"{net_a_payer_prest:,.0f} FCFA".replace(",", " "))
+
+        st.code(f"Écriture SYSCOHADA lors du règlement de {nom_prest} :\nDébit 401 (Fournisseur {nom_prest}) : {montant_brut_prest:,.0f} FCFA\nCrédit 447 (État, Impôts retenus à la source) : {retenue_calc:,.0f} FCFA\nCrédit 521 (Banque - Net payé) : {net_a_payer_prest:,.0f} FCFA".replace(",", " "))
+
+with onglet7:
+    st.header(f"👥 Gestion de la Paie & Génération d'OD Sociale — {pays_actif}")
+    st.caption("Calcule automatiquement les cotisations salariales et patronales selon la législation du pays sélectionné et génère l'écriture comptable SYSCOHADA équilibrée.")
+
+    p1, p2, p3 = st.columns(3)
+    with p1:
+        masse_brut = st.number_input("Masse Salariale Brute Mensuelle (FCFA)", min_value=0.0, value=5000000.0, step=100000.0)
+    with p2:
+        retenue_ir_sal = st.number_input("Impôts sur Salaires retenus (IR/TRIMF ou IS/CN/IGR)", min_value=0.0, value=450000.0, step=10000.0)
+    with p3:
+        avances_sal = st.number_input("Acomptes / Avances sur salaires déjà versés (421)", min_value=0.0, value=0.0, step=10000.0)
+
+    if "Sénégal" in pays_actif:
+        cotis_sal = masse_brut * 0.056
+        cotis_pat_soc = masse_brut * (0.084 + 0.07 + 0.03)
+        taxe_pat_sal = masse_brut * 0.03
+        organisme = "IPRES + CSS + CFCE (3 %)"
+    else:
+        cotis_sal = masse_brut * 0.063
+        cotis_pat_soc = masse_brut * (0.077 + 0.0575 + 0.03)
+        taxe_pat_sal = masse_brut * 0.028
+        organisme = "CNPS (16,45 % Pat. / 6,3 % Sal.) + FDFP/IS Pat. (2,8 %)"
+
+    net_a_payer_sal = masse_brut - cotis_sal - retenue_ir_sal - avances_sal
+    cout_total_emp = masse_brut + cotis_pat_soc + taxe_pat_sal
+
+    k1, k2, k3, k4 = st.columns(4)
+    k1.metric("Net à Payer Salariés (422)", f"{net_a_payer_sal:,.0f} FCFA".replace(",", " "))
+    k2.metric("Cotis. Sociales Totales (431)", f"{(cotis_sal + cotis_pat_soc):,.0f} FCFA".replace(",", " "))
+    k3.metric("Impôts & Taxes Salaires (447)", f"{(retenue_ir_sal + taxe_pat_sal):,.0f} FCFA".replace(",", " "))
+    k4.metric("Coût Total Employeur", f"{cout_total_emp:,.0f} FCFA".replace(",", " "))
+
+    st.subheader(f"Journal des Opérations Diverses (OD de Paie SYSCOHADA — {organisme})")
+    od_paie_df = pd.DataFrame([
+        {"Compte": "661000", "Libellé SYSCOHADA": "Rémunérations directes versées au personnel", "Débit": masse_brut, "Crédit": 0.0},
+        {"Compte": "664000", "Libellé SYSCOHADA": f"Charges sociales patronales ({organisme})", "Débit": cotis_pat_soc, "Crédit": 0.0},
+        {"Compte": "641300", "Libellé SYSCOHADA": "Impôts et taxes sur appointements et salaires", "Débit": taxe_pat_sal, "Crédit": 0.0},
+        {"Compte": "422000", "Libellé SYSCOHADA": "Personnel, rémunérations dues (Net à payer)", "Débit": 0.0, "Crédit": net_a_payer_sal},
+        {"Compte": "421000", "Libellé SYSCOHADA": "Personnel, avances et acomptes (soldés)", "Débit": 0.0, "Crédit": avances_sal},
+        {"Compte": "431000", "Libellé SYSCOHADA": "Sécurité sociale & Retraite (Parts Sal. + Pat.)", "Débit": 0.0, "Crédit": cotis_sal + cotis_pat_soc},
+        {"Compte": "447200", "Libellé SYSCOHADA": "État, impôts sur salaires retenus & patronaux", "Débit": 0.0, "Crédit": retenue_ir_sal + taxe_pat_sal},
+    ])
+    st.dataframe(od_paie_df, use_container_width=True)
+    ecart_od = od_paie_df["Débit"].sum() - od_paie_df["Crédit"].sum()
+    if abs(ecart_od) < 1:
+        st.success(f"✅ **Preuve d'équilibre OD de Paie :** Total Débit ({od_paie_df['Débit'].sum():,.0f}) = Total Crédit ({od_paie_df['Crédit'].sum():,.0f}) → Écart = 0 FCFA.".replace(",", " "))
+
+with onglet8:
+    st.header("🏗️ Registre des Immobilisations & Calcul d'Amortissements Linéaires")
+    im1, im2, im3, im4 = st.columns(4)
+    with im1:
+        lib_immo = st.text_input("Désignation du bien", value="Véhicule utilitaire / Matériel")
+    with im2:
+        val_acq = st.number_input("Valeur d'acquisition HT (FCFA)", min_value=0.0, value=15000000.0, step=500000.0)
+    with im3:
+        duree_ans = st.number_input("Durée d'utilité (années)", min_value=1, max_value=50, value=5)
+    with im4:
+        prorata_mois = st.slider("Nombre de mois d'utilisation sur l'exercice", 1, 12, 12)
+
+    dotation_annuelle = (val_acq / duree_ans) * (prorata_mois / 12.0)
+    vnc_fin = val_acq - dotation_annuelle
+
+    k_im1, k_im2, k_im3 = st.columns(3)
+    k_im1.metric("Taux Linéaire Annuel", f"{(100/duree_ans):.2f} %")
+    k_im2.metric("Dotation de l'Exercice (681)", f"{dotation_annuelle:,.0f} FCFA".replace(",", " "))
+    k_im3.metric("Valeur Nette Comptable (VNC)", f"{vnc_fin:,.0f} FCFA".replace(",", " "))
+
+    st.code(f"Écriture d'inventaire SYSCOHADA au 31/12 ({lib_immo}) :\nDébit 6813 (Dotations aux amortissements des immob. corporelles) : {dotation_annuelle:,.0f} FCFA\nCrédit 284... (Amortissements {lib_immo}) : {dotation_annuelle:,.0f} FCFA".replace(",", " "))
+
+with onglet9:
+    st.header("📈 Liasse SYSCOHADA : Bilan, Résultat & Tableau des Flux de Trésorerie (TFT)")
+    f_bal = st.file_uploader("Importer la Balance Générale de clôture (Excel ou CSV)", type=["xlsx", "xls", "csv"], key="bal_ef")
     if f_bal:
         df_bal = lire_un_fichier(f_bal)
         cb = list(df_bal.columns)
@@ -891,14 +1203,23 @@ with onglet5:
             b_sd = st.selectbox("Colonne Solde Débiteur", cb, index=trouver_index_colonne(cb, ['débit', 'debit'], 2))
         with b3:
             b_sc = st.selectbox("Colonne Solde Créditeur", cb, index=trouver_index_colonne(cb, ['crédit', 'credit'], 3))
-        if st.button("📊 Générer Bilan & Résultat (avec Preuve d'Équilibre)", type="primary"):
+        if st.button("📊 Générer la Liasse Complète (avec Preuve d'Équilibre)", type="primary"):
             df_bal['Cpt'] = df_bal[b_cpt].astype(str).str.strip()
             df_bal['SD'] = df_bal[b_sd].apply(nettoyer_montant)
             df_bal['SC'] = df_bal[b_sc].apply(nettoyer_montant)
+
             ca_70 = (df_bal[df_bal['Cpt'].str.startswith('70')]['SC'] - df_bal[df_bal['Cpt'].str.startswith('70')]['SD']).sum()
+            achats_60_61 = (df_bal[df_bal['Cpt'].str.startswith(('60', '61'))]['SD'] - df_bal[df_bal['Cpt'].str.startswith(('60', '61'))]['SC']).sum()
+            services_62_63 = (df_bal[df_bal['Cpt'].str.startswith(('62', '63'))]['SD'] - df_bal[df_bal['Cpt'].str.startswith(('62', '63'))]['SC']).sum()
+            va = ca_70 - (achats_60_61 + services_62_63)
+            salaires_66 = (df_bal[df_bal['Cpt'].str.startswith('66')]['SD'] - df_bal[df_bal['Cpt'].str.startswith('66')]['SC']).sum()
+            impots_64 = (df_bal[df_bal['Cpt'].str.startswith('64')]['SD'] - df_bal[df_bal['Cpt'].str.startswith('64')]['SC']).sum()
+            ebe = va - salaires_66 - impots_64
+            dotations_68 = (df_bal[df_bal['Cpt'].str.startswith('68')]['SD'] - df_bal[df_bal['Cpt'].str.startswith('68')]['SC']).sum()
             prod_7 = (df_bal[df_bal['Cpt'].str.startswith('7')]['SC'] - df_bal[df_bal['Cpt'].str.startswith('7')]['SD']).sum()
             charges_6 = (df_bal[df_bal['Cpt'].str.startswith('6')]['SD'] - df_bal[df_bal['Cpt'].str.startswith('6')]['SC']).sum()
             res_net = prod_7 - charges_6
+            cafg = res_net + dotations_68
 
             actif_tot = (df_bal[df_bal['Cpt'].str.startswith(('2', '3'))]['SD'] - df_bal[df_bal['Cpt'].str.startswith(('2', '3'))]['SC']).sum() + df_bal[df_bal['Cpt'].str.startswith(('4', '5'))]['SD'].sum()
             passif_tot = (df_bal[df_bal['Cpt'].str.startswith('1')]['SC'] - df_bal[df_bal['Cpt'].str.startswith('1')]['SD']).sum() + df_bal[df_bal['Cpt'].str.startswith(('4', '5'))]['SC'].sum() + res_net
@@ -906,9 +1227,10 @@ with onglet5:
 
             c_ef1, c_ef2, c_ef3, c_ef4 = st.columns(4)
             c_ef1.metric("Chiffre d'Affaires (70)", f"{ca_70:,.0f} FCFA".replace(",", " "))
-            c_ef2.metric("Résultat Net", f"{res_net:,.0f} FCFA".replace(",", " "))
-            c_ef3.metric("Total Actif", f"{actif_tot:,.0f} FCFA".replace(",", " "))
+            c_ef2.metric("Valeur Ajoutée / EBE", f"{va:,.0f} / {ebe:,.0f}".replace(",", " "))
+            c_ef3.metric("Résultat Net / CAFG", f"{res_net:,.0f} / {cafg:,.0f}".replace(",", " "))
             c_ef4.metric("⚖️ Preuve Équilibre (Actif - Passif)", f"{ecart_bilan:,.0f} FCFA".replace(",", " "))
+
             if abs(ecart_bilan) < 1:
                 st.success("✅ **BILAN PARFAITEMENT ÉQUILIBRÉ (ACTIF = PASSIF, ÉCART = 0 FCFA) !**")
             else:

@@ -4,3 +4,5 @@ openpyxl
 pdfplumber
 fpdf2
 xlrd
+pytesseract
+Pillow
