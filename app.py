@@ -154,7 +154,10 @@ def extraire_solde_automatique(df, col_deb, col_cred):
 def normaliser_num_facture(val, date_val=""):
     if pd.isna(val):
         return ""
-    s = str(val).strip().upper().rstrip('.')
+    s = str(val).strip().upper()
+    if s.endswith('.0'):
+        s = s[:-2]
+    s = s.rstrip('.')
     m = re.search(r'(\d{2}/\d{5,7})', s)
     if m:
         return m.group(1)
