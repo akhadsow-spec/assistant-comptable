@@ -339,7 +339,7 @@ def generer_pdf_rapprochement_tiers(nom_ent, nom_tiers, date_arrete, synthese_ro
     pdf.cell(95, 6, nettoyer_texte_pdf(f"Visa Partenaire ({nom_tiers})"), border=0, ln=True, align="R")
     return bytes(pdf.output())
 
-onglet1, onglet2, onglet3, onglet4, onglet5, onglet6, onglet7, onglet8, onglet9 = st.tabs([
+onglet1, onglet2, onglet3, onglet4, onglet5, onglet6, onglet7, onglet8, onglet9, onglet10 = st.tabs([
     "🏦 1. Banque",
     "🤝 2. Tiers",
     "💼 3. Trésorerie",
@@ -348,7 +348,8 @@ onglet1, onglet2, onglet3, onglet4, onglet5, onglet6, onglet7, onglet8, onglet9 
     "🧾 6. Fiscalité",
     "👥 7. Paie & OD",
     "🏗️ 8. Immobilisations",
-    "📈 9. Bilans & TFT"
+    "📈 9. Bilans & TFT",
+    "📞 10. Recouvrement"
 ])
 with onglet1:
     st.header("🏦 État de Rapprochement Bancaire Officiel (Format 8 Rubriques)")
@@ -1235,3 +1236,44 @@ with onglet9:
                 st.success("✅ **BILAN PARFAITEMENT ÉQUILIBRÉ (ACTIF = PASSIF, ÉCART = 0 FCFA) !**")
             else:
                 st.error(f"⚠️ **Déséquilibre de la Balance de {ecart_bilan:,.0f} FCFA :** Vérifiez si la balance importée est bien équilibrée.".replace(",", " "))
+with onglet10:
+    st.header("📞 Recouvrement, Balance Âgée & Suivi Réglementaire (Code CIMA / PME)")
+    st.caption("Analyse l'ancienneté des créances clients/assurés, applique les seuils réglementaires CIMA (10j / 30j / 40j) et génère les lettres de relance.")
+
+    r_c1, r_c2 = st.columns(2)
+    with r_c1:
+        nom_debiteur = st.text_input("Nom de l'Assuré / Intermédiaire / Client", value="Courtier Partenaire SARL")
+        num_police_fact = st.text_input("N° Police / Quittance / Facture", value="POL-2026-0845")
+    with r_c2:
+        montant_impaye = st.number_input("Montant de la Prime / Créance Impayée (FCFA)", min_value=0.0, value=2450000.0, step=50000.0)
+        jours_retard = st.number_input("Ancienneté de la créance (en jours)", min_value=0, max_value=1000, value=22)
+
+    if jours_retard <= 10:
+        statut_cima = "🟢 EN COURS (0 - 10 jours) : Rappel préventif amiable"
+        type_relance = "Rappel Amiable"
+    elif jours_retard <= 30:
+        statut_cima = "🟠 MISE EN DEMEURE (11 - 30 jours — Art. 13 CIMA) : Notification officielle requise"
+        type_relance = "Mise en Demeure Réglementaire (Art. 13 CIMA)"
+    elif jours_retard <= 40:
+        statut_cima = "🔴 SUSPENSION DE GARANTIE (31 - 40 jours) : Garanties suspendues de plein droit"
+        type_relance = "Avis de Suspension de Garantie"
+    else:
+        statut_cima = "⛔ RÉSILIATION / CONTENTIEUX (> 40 jours) : Procédure de résiliation pour non-paiement"
+        type_relance = "Notification de Résiliation & Mise en Recouvrement Contentieux"
+
+    st.warning(f"**Statut Réglementaire détecté :** {statut_cima}")
+
+    lettre_relance = f"""Objet : {type_relance} — Police / Pièce N° {num_police_fact} ({montant_impaye:,.0f} FCFA)
+
+Madame, Monsieur ({nom_debiteur}),
+
+Sauf erreur ou omission de notre part, le règlement de la pièce N° {num_police_fact} d'un montant de {montant_impaye:,.0f} FCFA présente à ce jour un retard de {jours_retard} jours.
+
+Conformément aux dispositions réglementaires en vigueur (Code CIMA / Conditions générales), nous vous invitons à procéder au règlement de cette somme sous huitaine par virement bancaire ou chèque certifié afin d'éviter la suspension de vos garanties et l'engagement de la procédure de résiliation.
+
+Si votre règlement est intervenu entre-temps, merci de nous transmettre l'avis de virement pour lettrage immédiat de votre compte.
+
+Cordialement,
+Le Service Recouvrement & Comptabilité""".replace(",", " ")
+
+    st.text_area("Courrier / Email de relance généré automatiquement (prêt à copier) :", value=lettre_relance, height=230)
