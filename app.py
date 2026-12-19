@@ -1275,7 +1275,7 @@ with onglet10:
                 if st.button("🚀 Analyser le Portefeuille & Générer le Reporting Recouvrement", type="primary", key="btn_analyse_recouv"):
                    st.session_state["recouv_analyse_active"] = True
                 if st.session_state.get("recouv_analyse_active", False):
-                   dt_ref = pd.to_datetime(date_arrete_rec)
+                    dt_ref = pd.to_datetime(date_arrete_rec)
                     port_df = pd.DataFrame()
                     port_df['Assuré / Client'] = df_cr[c_assure].astype(str).str.strip()
                     port_df['Intermédiaire'] = df_cr[c_interm].astype(str).str.strip() if c_interm != "Aucun" else "Direct"
