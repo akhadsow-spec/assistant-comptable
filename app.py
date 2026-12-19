@@ -1237,33 +1237,223 @@ with onglet9:
             else:
                 st.error(f"⚠️ **Déséquilibre de la Balance de {ecart_bilan:,.0f} FCFA :** Vérifiez si la balance importée est bien équilibrée.".replace(",", " "))
 with onglet10:
-    st.header("📞 Recouvrement, Balance Âgée & Suivi Réglementaire (Code CIMA / PME)")
-    st.caption("Analyse l'ancienneté des créances clients/assurés, applique les seuils réglementaires CIMA (10j / 30j / 40j) et génère les lettres de relance.")
+    st.header("📞 Cockpit de Recouvrement, Balance Âgée & Reporting Direction (CIMA / PME)")
+    st.caption("Importez votre état des créances / primes impayées (Excel/CSV) : segmentation automatique Code CIMA (10j/30j/40j), analyse par courtier, génération de mises en demeure et reporting PDF/Excel pour le RAF.")
 
-    r_c1, r_c2 = st.columns(2)
-    with r_c1:
-        nom_debiteur = st.text_input("Nom de l'Assuré / Intermédiaire / Client", value="Courtier Partenaire SARL")
-        num_police_fact = st.text_input("N° Police / Quittance / Facture", value="POL-2026-0845")
-    with r_c2:
-        montant_impaye = st.number_input("Montant de la Prime / Créance Impayée (FCFA)", min_value=0.0, value=2450000.0, step=50000.0)
-        jours_retard = st.number_input("Ancienneté de la créance (en jours)", min_value=0, max_value=1000, value=22)
+    mode_rec = st.radio("Mode de travail :", [
+        "📊 Import Portefeuille Global (Balance Clients / État des Primes Impayées)",
+        "✍️ Dossier Individuel Rapide (Démonstration / Relance ponctuelle)"
+    ], horizontal=True)
 
-    if jours_retard <= 10:
-        statut_cima = "🟢 EN COURS (0 - 10 jours) : Rappel préventif amiable"
-        type_relance = "Rappel Amiable"
-    elif jours_retard <= 30:
-        statut_cima = "🟠 MISE EN DEMEURE (11 - 30 jours — Art. 13 CIMA) : Notification officielle requise"
-        type_relance = "Mise en Demeure Réglementaire (Art. 13 CIMA)"
-    elif jours_retard <= 40:
-        statut_cima = "🔴 SUSPENSION DE GARANTIE (31 - 40 jours) : Garanties suspendues de plein droit"
-        type_relance = "Avis de Suspension de Garantie"
+    if "Portefeuille Global" in mode_rec:
+        rc_top1, rc_top2, rc_top3 = st.columns(3)
+        with rc_top1:
+            nom_compagnie = st.text_input("Société / Compagnie", value="ASSURANCES SÉNÉGAL SA")
+        with rc_top2:
+            date_arrete_rec = st.date_input("Date d'arrêté du portefeuille", value=datetime.now())
+        with rc_top3:
+            objectif_rec_pct = st.number_input("Objectif Taux de Recouvrement (%)", min_value=1.0, max_value=100.0, value=85.0, step=1.0)
+
+        f_creances = st.file_uploader("Importer l'état des créances / primes impayées (Excel ou CSV)", type=["xlsx", "xls", "csv"], key="rec_portefeuille")
+
+        if f_creances:
+            df_cr = lire_un_fichier(f_creances)
+            if not df_cr.empty:
+                st.subheader("1. Correspondance des colonnes du portefeuille")
+                cc1, cc2, cc3 = st.columns(3)
+                cols_cr = list(df_cr.columns)
+                with cc1:
+                    c_assure = st.selectbox("Client / Assuré", cols_cr, index=trouver_index_colonne(cols_cr, ['assuré', 'assure', 'client', 'tiers', 'nom'], 0))
+                    c_interm = st.selectbox("Intermédiaire / Courtier (Optionnel)", ["Aucun"] + cols_cr, index=0)
+                with cc2:
+                    c_police = st.selectbox("N° Police / Quittance / Facture", cols_cr, index=trouver_index_colonne(cols_cr, ['police', 'quittance', 'facture', 'num', 'pièce', 'piece'], 1))
+                    c_date_ech = st.selectbox("Date d'émission / Échéance", cols_cr, index=trouver_index_colonne(cols_cr, ['date', 'échéance', 'echeance', 'effet'], 2))
+                with cc3:
+                    c_emis = st.selectbox("Montant Émis / Dû (FCFA)", cols_cr, index=trouver_index_colonne(cols_cr, ['émis', 'emis', 'montant', 'prime', 'débit', 'debit', 'ttc'], 3))
+                    c_enc = st.selectbox("Montant Encaissé (Optionnel)", ["Aucun (Tout est impayé)"] + cols_cr, index=0)
+
+                if st.button("🚀 Analyser le Portefeuille & Générer le Reporting Recouvrement", type="primary"):
+                    dt_ref = pd.to_datetime(date_arrete_rec)
+                    port_df = pd.DataFrame()
+                    port_df['Assuré / Client'] = df_cr[c_assure].astype(str).str.strip()
+                    port_df['Intermédiaire'] = df_cr[c_interm].astype(str).str.strip() if c_interm != "Aucun" else "Direct"
+                    port_df['N° Pièce / Police'] = df_cr[c_police].astype(str).str.strip()
+                    port_df['Date_Ref'] = pd.to_datetime(df_cr[c_date_ech], dayfirst=True, errors='coerce')
+                    port_df['Montant Émis'] = df_cr[c_emis].apply(nettoyer_montant)
+                    port_df['Montant Encaissé'] = df_cr[c_enc].apply(nettoyer_montant) if c_enc != "Aucun (Tout est impayé)" else 0.0
+                    port_df['Solde Impayé'] = (port_df['Montant Émis'] - port_df['Montant Encaissé']).clip(lower=0.0)
+
+                    port_df = port_df[port_df['Montant Émis'] > 0].copy()
+                    port_df['Jours Retard'] = (dt_ref - port_df['Date_Ref']).dt.days.fillna(0).astype(int).clip(lower=0)
+
+                    def classer_tranche_cima(j):
+                        if j <= 10:
+                            return "1. 0-10j (Rappel amiable)"
+                        elif j <= 30:
+                            return "2. 11-30j (Mise en demeure Art.13)"
+                        elif j <= 40:
+                            return "3. 31-40j (Suspension garantie)"
+                        else:
+                            return "4. >40j (Résiliation / Contentieux)"
+
+                    def action_cima(j):
+                        if j <= 10:
+                            return "🟢 Rappel préventif téléphonique / SMS"
+                        elif j <= 30:
+                            return "🟠 Envoyer Mise en Demeure (Art. 13 CIMA)"
+                        elif j <= 40:
+                            return "🔴 Notifier Suspension de Garantie"
+                        else:
+                            return "⛔ Engager Résiliation & Provision 491"
+
+                    port_df['Tranche Balance Âgée'] = port_df['Jours Retard'].apply(classer_tranche_cima)
+                    port_df['Action Prioritaire'] = port_df['Jours Retard'].apply(action_cima)
+
+                    # Calcul des KPI globaux
+                    tot_emis = port_df['Montant Émis'].sum()
+                    tot_enc = port_df['Montant Encaissé'].sum()
+                    tot_imp = port_df['Solde Impayé'].sum()
+                    taux_rec = (tot_enc / tot_emis * 100) if tot_emis > 0 else 0.0
+                    imp_critique = port_df[port_df['Jours Retard'] > 30]['Solde Impayé'].sum()
+                    dso_moyen = (port_df['Solde Impayé'] * port_df['Jours Retard']).sum() / tot_imp if tot_imp > 0 else 0.0
+
+                    st.divider()
+                    st.subheader(f"📊 Tableau de Bord Direction — {nom_compagnie} au {dt_ref.strftime('%d/%m/%Y')}")
+                    k1, k2, k3, k4 = st.columns(4)
+                    k1.metric("Encours Impayé Total", f"{tot_imp:,.0f} FCFA".replace(",", " "))
+                    k2.metric("Taux de Recouvrement", f"{taux_rec:.1f} %", delta=f"{(taux_rec - objectif_rec_pct):.1f} pts vs obj.")
+                    k3.metric("Risque Suspension/Résil. (>30j)", f"{imp_critique:,.0f} FCFA".replace(",", " "))
+                    k4.metric("Retard Moyen Pondéré (DSO)", f"{dso_moyen:.0f} jours")
+
+                    # Synthèse Balance Âgée
+                    st.subheader("1. Balance Âgée Réglementaire (Code CIMA)")
+                    bal_agee = port_df.groupby('Tranche Balance Âgée', as_index=False).agg({
+                        'N° Pièce / Police': 'count',
+                        'Solde Impayé': 'sum'
+                    }).rename(columns={'N° Pièce / Police': 'Nb Dossiers'})
+                    bal_agee['Part (%)'] = (bal_agee['Solde Impayé'] / tot_imp * 100).round(1) if tot_imp > 0 else 0.0
+                    st.dataframe(bal_agee, use_container_width=True)
+
+                    # Synthèse par Intermédiaire & Top 10
+                    c_sub1, c_sub2 = st.columns(2)
+                    with c_sub1:
+                        st.subheader("2. Performance par Intermédiaire / Courtier")
+                        par_interm = port_df.groupby('Intermédiaire', as_index=False).agg({
+                            'Montant Émis': 'sum',
+                            'Montant Encaissé': 'sum',
+                            'Solde Impayé': 'sum'
+                        }).sort_values('Solde Impayé', ascending=False)
+                        par_interm['Taux Rec. (%)'] = (par_interm['Montant Encaissé'] / par_interm['Montant Émis'] * 100).round(1)
+                        st.dataframe(par_interm, use_container_width=True)
+
+                    with c_sub2:
+                        st.subheader("3. Top 10 des Plus Gros Impayés (Priorité Appels)")
+                        top10 = port_df[port_df['Solde Impayé'] > 0].sort_values('Solde Impayé', ascending=False).head(10)
+                        st.dataframe(top10[['Assuré / Client', 'N° Pièce / Police', 'Solde Impayé', 'Jours Retard', 'Action Prioritaire']], use_container_width=True)
+
+                    # Génération de relance ciblée pour un débiteur du portefeuille
+                    st.subheader("4. Générateur de Relance / Mise en Demeure Ciblée")
+                    liste_debiteurs = sorted(port_df[port_df['Solde Impayé'] > 0]['Assuré / Client'].unique().tolist())
+                    if liste_debiteurs:
+                        deb_choisi = st.selectbox("Sélectionner un assuré / courtier à relancer :", liste_debiteurs)
+                        dossiers_deb = port_df[(port_df['Assuré / Client'] == deb_choisi) & (port_df['Solde Impayé'] > 0)]
+                        tot_deb = dossiers_deb['Solde Impayé'].sum()
+                        max_j = dossiers_deb['Jours Retard'].max()
+                        detail_pieces = "\n".join([f"- Pièce {r['N° Pièce / Police']} : {r['Solde Impayé']:,.0f} FCFA ({r['Jours Retard']} jours de retard)" for _, r in dossiers_deb.iterrows()]).replace(",", " ")
+
+                        texte_relance_port = f"""Objet : Mise en demeure de règlement — {deb_choisi} (Solde dû : {tot_deb:,.0f} FCFA)
+
+Madame, Monsieur ({deb_choisi}),
+
+Selon nos livres comptables arrêtés au {dt_ref.strftime('%d/%m/%Y')}, votre compte présente un solde impayé de {tot_deb:,.0f} FCFA (retard maximum de {max_j} jours), détaillé comme suit :
+{detail_pieces}
+
+Conformément aux dispositions du Code CIMA et à nos conditions générales, nous vous prions de bien vouloir régulariser ce montant sous huitaine par virement bancaire ou chèque certifié, faute de quoi nous serons contraints d'appliquer la suspension des garanties et la résiliation des polices concernées.
+
+Dans l'attente de votre justificatif de règlement, veuillez agréer nos salutations distinguées.
+
+Service Recouvrement — {nom_compagnie}""".replace(",", " ")
+                        st.text_area("Courrier / Email prêt à envoyer :", value=texte_relance_port, height=220)
+
+                    # Export PDF et Excel du Reporting Recouvrement
+                    st.divider()
+                    ex_r1, ex_r2 = st.columns(2)
+                    with ex_r1:
+                        pdf_rec = FPDF()
+                        pdf_rec.add_page()
+                        pdf_rec.set_font("Helvetica", "B", 14)
+                        pdf_rec.cell(0, 9, nettoyer_texte_pdf("REPORTING HEBDOMADAIRE DE RECOUVREMENT"), ln=True, align="C")
+                        pdf_rec.set_font("Helvetica", "", 10)
+                        pdf_rec.cell(0, 6, nettoyer_texte_pdf(f"Compagnie : {nom_compagnie}  |  Arrete au : {dt_ref.strftime('%d/%m/%Y')}"), ln=True, align="C")
+                        pdf_rec.ln(6)
+                        pdf_rec.set_font("Helvetica", "B", 11)
+                        pdf_rec.set_fill_color(230, 238, 248)
+                        pdf_rec.cell(0, 8, nettoyer_texte_pdf("1. INDICATEURS CLES DE PERFORMANCE (KPI)"), ln=True, fill=True)
+                        pdf_rec.set_font("Helvetica", "", 10)
+                        pdf_rec.ln(2)
+                        pdf_rec.cell(0, 6, nettoyer_texte_pdf(f"- Encours Impaye Total : {tot_imp:,.0f} FCFA").replace(",", " "), ln=True)
+                        pdf_rec.cell(0, 6, nettoyer_texte_pdf(f"- Taux de Recouvrement Global : {taux_rec:.1f} % (Objectif : {objectif_rec_pct:.1f} %)"), ln=True)
+                        pdf_rec.cell(0, 6, nettoyer_texte_pdf(f"- Creances Critiques (> 30 jours - Risque Resiliation) : {imp_critique:,.0f} FCFA").replace(",", " "), ln=True)
+                        pdf_rec.cell(0, 6, nettoyer_texte_pdf(f"- Delai Moyen de Retard Pondere (DSO) : {dso_moyen:.0f} jours"), ln=True)
+                        pdf_rec.ln(4)
+                        pdf_rec.set_font("Helvetica", "B", 11)
+                        pdf_rec.cell(0, 8, nettoyer_texte_pdf("2. REPARTITION PAR BALANCE AGEE (CODE CIMA)"), ln=True, fill=True)
+                        pdf_rec.ln(2)
+                        pdf_rec.set_font("Helvetica", "B", 9)
+                        pdf_rec.cell(95, 7, "Tranche d'anciennete", border=1)
+                        pdf_rec.cell(30, 7, "Dossiers", border=1, align="C")
+                        pdf_rec.cell(45, 7, "Montant Impaye", border=1, align="R")
+                        pdf_rec.cell(20, 7, "Part %", border=1, align="R", ln=True)
+                        pdf_rec.set_font("Helvetica", "", 9)
+                        for _, r in bal_agee.iterrows():
+                            pdf_rec.cell(95, 6.5, nettoyer_texte_pdf(str(r['Tranche Balance Âgée'])), border=1)
+                            pdf_rec.cell(30, 6.5, str(r['Nb Dossiers']), border=1, align="C")
+                            pdf_rec.cell(45, 6.5, f"{r['Solde Impayé']:,.0f}".replace(",", " "), border=1, align="R")
+                            pdf_rec.cell(20, 6.5, f"{r['Part (%)']} %", border=1, align="R", ln=True)
+                        pdf_rec.ln(6)
+                        pdf_rec.set_font("Helvetica", "B", 11)
+                        pdf_rec.cell(0, 8, nettoyer_texte_pdf("3. TOP 10 DES PLUS GROS IMPAYES A TRAITER EN PRIORITE"), ln=True, fill=True)
+                        pdf_rec.ln(2)
+                        pdf_rec.set_font("Helvetica", "", 8.5)
+                        for _, r in top10.iterrows():
+                            ligne_t10 = f"- {r['Assuré / Client']} | Piece {r['N° Pièce / Police']} | {r['Solde Impayé']:,.0f} FCFA | {r['Jours Retard']}j -> {r['Action Prioritaire']}".replace(",", " ")
+                            pdf_rec.cell(0, 5.5, nettoyer_texte_pdf(ligne_t10), ln=True)
+                        st.download_button("📄 Éditer le Reporting Direction en PDF (.pdf)", data=bytes(pdf_rec.output()), file_name=f"Reporting_Recouvrement_{dt_ref.strftime('%Y%m%d')}.pdf", mime="application/pdf", type="primary")
+
+                    with ex_r2:
+                        buf_rec = io.BytesIO()
+                        with pd.ExcelWriter(buf_rec, engine='openpyxl') as writer:
+                            bal_agee.to_excel(writer, sheet_name='1_Balance_Agee_CIMA', index=False)
+                            par_interm.to_excel(writer, sheet_name='2_Par_Intermediaire', index=False)
+                            top10.to_excel(writer, sheet_name='3_Top10_Prioritaires', index=False)
+                            port_df.to_excel(writer, sheet_name='4_Portefeuille_Complet', index=False)
+                        st.download_button("📥 Télécharger le Reporting Complet en Excel (.xlsx)", data=buf_rec.getvalue(), file_name=f"Reporting_Recouvrement_{dt_ref.strftime('%Y%m%d')}.xlsx", mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+
     else:
-        statut_cima = "⛔ RÉSILIATION / CONTENTIEUX (> 40 jours) : Procédure de résiliation pour non-paiement"
-        type_relance = "Notification de Résiliation & Mise en Recouvrement Contentieux"
+        r_c1, r_c2 = st.columns(2)
+        with r_c1:
+            nom_debiteur = st.text_input("Nom de l'Assuré / Intermédiaire / Client", value="Courtier Partenaire SARL")
+            num_police_fact = st.text_input("N° Police / Quittance / Facture", value="POL-2026-0845")
+        with r_c2:
+            montant_impaye = st.number_input("Montant de la Prime / Créance Impayée (FCFA)", min_value=0.0, value=2450000.0, step=50000.0)
+            jours_retard = st.number_input("Ancienneté de la créance (en jours)", min_value=0, max_value=1000, value=22)
 
-    st.warning(f"**Statut Réglementaire détecté :** {statut_cima}")
+        if jours_retard <= 10:
+            statut_cima = "🟢 EN COURS (0 - 10 jours) : Rappel préventif amiable"
+            type_relance = "Rappel Amiable"
+        elif jours_retard <= 30:
+            statut_cima = "🟠 MISE EN DEMEURE (11 - 30 jours — Art. 13 CIMA) : Notification officielle requise"
+            type_relance = "Mise en Demeure Réglementaire (Art. 13 CIMA)"
+        elif jours_retard <= 40:
+            statut_cima = "🔴 SUSPENSION DE GARANTIE (31 - 40 jours) : Garanties suspendues de plein droit"
+            type_relance = "Avis de Suspension de Garantie"
+        else:
+            statut_cima = "⛔ RÉSILIATION / CONTENTIEUX (> 40 jours) : Procédure de résiliation pour non-paiement"
+            type_relance = "Notification de Résiliation & Mise en Recouvrement Contentieux"
 
-    lettre_relance = f"""Objet : {type_relance} — Police / Pièce N° {num_police_fact} ({montant_impaye:,.0f} FCFA)
+        st.warning(f"**Statut Réglementaire détecté :** {statut_cima}")
+
+        lettre_relance = f"""Objet : {type_relance} — Police / Pièce N° {num_police_fact} ({montant_impaye:,.0f} FCFA)
 
 Madame, Monsieur ({nom_debiteur}),
 
@@ -1276,4 +1466,4 @@ Si votre règlement est intervenu entre-temps, merci de nous transmettre l'avis 
 Cordialement,
 Le Service Recouvrement & Comptabilité""".replace(",", " ")
 
-    st.text_area("Courrier / Email de relance généré automatiquement (prêt à copier) :", value=lettre_relance, height=230)
+        st.text_area("Courrier / Email de relance généré automatiquement (prêt à copier) :", value=lettre_relance, height=230)
