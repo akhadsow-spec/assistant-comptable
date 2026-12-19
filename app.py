@@ -1272,8 +1272,10 @@ with onglet10:
                     c_emis = st.selectbox("Montant Émis / Dû (FCFA)", cols_cr, index=trouver_index_colonne(cols_cr, ['émis', 'emis', 'montant', 'prime', 'débit', 'debit', 'ttc'], 3))
                     c_enc = st.selectbox("Montant Encaissé (Optionnel)", ["Aucun (Tout est impayé)"] + cols_cr, index=0)
 
-                if st.button("🚀 Analyser le Portefeuille & Générer le Reporting Recouvrement", type="primary"):
-                    dt_ref = pd.to_datetime(date_arrete_rec)
+                 if st.button("🚀 Analyser le Portefeuille & Générer le Reporting Recouvrement", type="primary", key="btn_analyse_recouv"):
+                    st.session_state["recouv_analyse_active"] = True
+                if st.session_state.get("recouv_analyse_active", False):
+                   dt_ref = pd.to_datetime(date_arrete_rec)
                     port_df = pd.DataFrame()
                     port_df['Assuré / Client'] = df_cr[c_assure].astype(str).str.strip()
                     port_df['Intermédiaire'] = df_cr[c_interm].astype(str).str.strip() if c_interm != "Aucun" else "Direct"
@@ -1282,6 +1284,7 @@ with onglet10:
                     port_df['Montant Émis'] = df_cr[c_emis].apply(nettoyer_montant)
                     port_df['Montant Encaissé'] = df_cr[c_enc].apply(nettoyer_montant) if c_enc != "Aucun (Tout est impayé)" else 0.0
                     port_df['Solde Impayé'] = (port_df['Montant Émis'] - port_df['Montant Encaissé']).clip(lower=0.0)
+                    port_df = port_df[~port_df['Assuré / Client'].str.contains("TOTAL|SOUS-TOTAL", case=False, na=False)].copy()
 
                     port_df = port_df[port_df['Montant Émis'] > 0].copy()
                     port_df['Jours Retard'] = (dt_ref - port_df['Date_Ref']).dt.days.fillna(0).astype(int).clip(lower=0)
@@ -1355,7 +1358,8 @@ with onglet10:
                     st.subheader("4. Générateur de Relance / Mise en Demeure Ciblée")
                     liste_debiteurs = sorted(port_df[port_df['Solde Impayé'] > 0]['Assuré / Client'].unique().tolist())
                     if liste_debiteurs:
-                        deb_choisi = st.selectbox("Sélectionner un assuré / courtier à relancer :", liste_debiteurs)
+                        deb_choisi = st.selectbox("Sélectionner un assuré / courtier à relancer :", liste_debiteurs, key="sel_debiteur_recouv")
+
                         dossiers_deb = port_df[(port_df['Assuré / Client'] == deb_choisi) & (port_df['Solde Impayé'] > 0)]
                         tot_deb = dossiers_deb['Solde Impayé'].sum()
                         max_j = dossiers_deb['Jours Retard'].max()
@@ -1373,7 +1377,8 @@ Conformément aux dispositions du Code CIMA et à nos conditions générales, no
 Dans l'attente de votre justificatif de règlement, veuillez agréer nos salutations distinguées.
 
 Service Recouvrement — {nom_compagnie}""".replace(",", " ")
-                        st.text_area("Courrier / Email prêt à envoyer :", value=texte_relance_port, height=220)
+                        st.text_area("Courrier / Email prêt à envoyer :", value=texte_relance_port, height=220, key=f"txt_relance_{deb_choisi}")
+
 
                     # Export PDF et Excel du Reporting Recouvrement
                     st.divider()
