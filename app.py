@@ -1254,7 +1254,7 @@ with onglet10:
         with rc_top3:
             objectif_rec_pct = st.number_input("Objectif Taux de Recouvrement (%)", min_value=1.0, max_value=100.0, value=85.0, step=1.0)
 
-        f_creances = st.file_uploader("Importer l'état des créances / primes impayées (Excel ou CSV)", type=["xlsx", "xls", "csv"], key="rec_portefeuille")
+    f_creances = st.file_uploader("Importer l'état des créances / primes impayées (PDF, Excel ou CSV)", type=["pdf", "xlsx", "xls", "csv"], key="rec_portefeuille")
 
         if f_creances:
             df_cr = lire_un_fichier(f_creances)
