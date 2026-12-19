@@ -1272,8 +1272,8 @@ with onglet10:
                     c_emis = st.selectbox("Montant Émis / Dû (FCFA)", cols_cr, index=trouver_index_colonne(cols_cr, ['émis', 'emis', 'montant', 'prime', 'débit', 'debit', 'ttc'], 3))
                     c_enc = st.selectbox("Montant Encaissé (Optionnel)", ["Aucun (Tout est impayé)"] + cols_cr, index=0)
 
-                 if st.button("🚀 Analyser le Portefeuille & Générer le Reporting Recouvrement", type="primary", key="btn_analyse_recouv"):
-                    st.session_state["recouv_analyse_active"] = True
+                if st.button("🚀 Analyser le Portefeuille & Générer le Reporting Recouvrement", type="primary", key="btn_analyse_recouv"):
+                   st.session_state["recouv_analyse_active"] = True
                 if st.session_state.get("recouv_analyse_active", False):
                    dt_ref = pd.to_datetime(date_arrete_rec)
                     port_df = pd.DataFrame()
