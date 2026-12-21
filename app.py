@@ -1378,7 +1378,7 @@ Dans l'attente de votre justificatif de règlement, veuillez agréer nos salutat
 
 Service Recouvrement — {nom_compagnie}""".replace(",", " ")
                         st.text_area("Courrier / Email prêt à envoyer :", value=texte_relance_port, height=220, key=f"txt_relance_{deb_choisi}")
-                         pdf_lettre = FPDF()
+                        pdf_lettre = FPDF()
                         pdf_lettre.add_page()
                         pdf_lettre.set_font("Helvetica", "B", 13)
                         pdf_lettre.cell(0, 8, nettoyer_texte_pdf(f"{nom_compagnie} - SERVICE RECOUVREMENT"), ln=True)
