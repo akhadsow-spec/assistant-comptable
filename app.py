@@ -1378,6 +1378,16 @@ Dans l'attente de votre justificatif de règlement, veuillez agréer nos salutat
 
 Service Recouvrement — {nom_compagnie}""".replace(",", " ")
                         st.text_area("Courrier / Email prêt à envoyer :", value=texte_relance_port, height=220, key=f"txt_relance_{deb_choisi}")
+                         pdf_lettre = FPDF()
+                        pdf_lettre.add_page()
+                        pdf_lettre.set_font("Helvetica", "B", 13)
+                        pdf_lettre.cell(0, 8, nettoyer_texte_pdf(f"{nom_compagnie} - SERVICE RECOUVREMENT"), ln=True)
+                        pdf_lettre.set_font("Helvetica", "", 10)
+                        pdf_lettre.cell(0, 6, nettoyer_texte_pdf(f"Date : {date_arrete_rec.strftime('%d/%m/%Y')}"), ln=True)
+                        pdf_lettre.ln(6)
+                        pdf_lettre.set_font("Helvetica", "", 11)
+                        pdf_lettre.multi_cell(0, 6, nettoyer_texte_pdf(texte_relance_port))
+                        st.download_button("📄 Télécharger ce Courrier en PDF", data=bytes(pdf_lettre.output()), file_name=f"Relance_{deb_choisi.replace(' ', '_')}.pdf", mime="application/pdf", key=f"btn_pdf_relance_{deb_choisi}")
 
 
                     # Export PDF et Excel du Reporting Recouvrement
