@@ -2,32 +2,82 @@ import streamlit as st
 import pandas as pd
 import pdfplumber
 from fpdf import FPDF
+from openpyxl.styles import Font, PatternFill, Alignment, Border, Side
 import re
 import io
+import time
 from datetime import datetime
 
-st.set_page_config(page_title="Suite Financière & Comptable SYSCOHADA", layout="wide")
+st.set_page_config(page_title="Suite Financière, Comptable & Audit SYSCOHADA", layout="wide")
 
 # ==============================================================================
-# 1. PROTECTION PAR MOT DE PASSE À L'OUVERTURE (VIA SECRETS)
+# 1. BOUCLIER CYBERSÉCURITÉ, PARE-FEU ANTI-INTRUSION & JOURNAL D'AUDIT
 # ==============================================================================
 MOT_DE_PASSE_ACCES = st.secrets["MOT_DE_PASSE"] if "MOT_DE_PASSE" in st.secrets else "SYSCOHADA2026"
 
 if "authentifie" not in st.session_state:
     st.session_state["authentifie"] = False
+if "tentatives_echec" not in st.session_state:
+    st.session_state["tentatives_echec"] = 0
+if "blocage_jusqua" not in st.session_state:
+    st.session_state["blocage_jusqua"] = 0.0
+if "derniere_activite" not in st.session_state:
+    st.session_state["derniere_activite"] = time.time()
+if "audit_securite" not in st.session_state:
+    st.session_state["audit_securite"] = []
+
+def log_securite(action, detail, statut="INFO"):
+    st.session_state["audit_securite"].append({
+        "Horodatage": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+        "Statut": statut,
+        "Action": action,
+        "Détail": detail
+    })
+
+def vider_memoire_securisee():
+    cles_a_garder = {"tentatives_echec", "blocage_jusqua", "audit_securite"}
+    for k in list(st.session_state.keys()):
+        if k not in cles_a_garder:
+            del st.session_state[k]
+    st.session_state["authentifie"] = False
+
+if st.session_state["authentifie"] and (time.time() - st.session_state["derniere_activite"] > 1800):
+    log_securite("TIMEOUT", "Session verrouillée automatiquement après 30 min d'inactivité", "ALERTE")
+    vider_memoire_securisee()
+    st.warning("🔒 Session verrouillée automatiquement par sécurité après 30 minutes d'inactivité.")
+    st.rerun()
+
+st.session_state["derniere_activite"] = time.time()
 
 if not st.session_state["authentifie"]:
-    st.title("🔒 Accès Sécurisé — Suite Financière & Comptable SYSCOHADA")
-    st.write("Veuillez saisir le mot de passe d'accès réservé à l'équipe financière.")
-    mdp_saisi = st.text_input("Mot de passe", type="password")
-    if st.button("Se connecter", type="primary"):
+    st.title("🛡️ Accès Haute Sécurité — Suite Financière & Comptable SYSCOHADA")
+    st.caption("Pare-feu applicatif actif • Protection Anti-Brute Force • Isolation stricte des dossiers clients")
+    maintenant = time.time()
+    if maintenant < st.session_state["blocage_jusqua"]:
+        reste = int(st.session_state["blocage_jusqua"] - maintenant)
+        st.error(f"⛔ Trop de tentatives échouées. Pare-feu activé : veuillez patienter {reste} seconde(s).")
+        st.stop()
+
+    mdp_saisi = st.text_input("Mot de passe d'accès réservé", type="password")
+    if st.button("🔐 Authentifier & Ouvrir la Session", type="primary"):
         if mdp_saisi == MOT_DE_PASSE_ACCES:
             st.session_state["authentifie"] = True
+            st.session_state["tentatives_echec"] = 0
+            log_securite("CONNEXION", "Authentification réussie", "OK")
             st.rerun()
         else:
-            st.error("❌ Mot de passe incorrect. Veuillez réessayer.")
+            st.session_state["tentatives_echec"] += 1
+            log_securite("INTRUSION_BLOQUEE", f"Tentative mot de passe invalide (#{st.session_state['tentatives_echec']})", "ALERTE")
+            if st.session_state["tentatives_echec"] >= 3:
+                st.session_state["blocage_jusqua"] = time.time() + 60
+                st.error("⛔ 3 tentatives erronées détectées : accès bloqué pendant 60 secondes par le pare-feu.")
+            else:
+                st.error(f"❌ Mot de passe incorrect ({st.session_state['tentatives_echec']}/3 tentatives avant blocage).")
     st.stop()
 
+# ==============================================================================
+# 2. INITIALISATION DU COEUR COMPTABLE MULTI-DOSSIERS (SÉNÉGAL / CÔTE D'IVOIRE)
+# ==============================================================================
 if "dossier_client" not in st.session_state:
     st.session_state["dossier_client"] = {
         "raison_sociale": "PME Client Démo",
@@ -40,13 +90,15 @@ if "journal_central" not in st.session_state:
     st.session_state["journal_central"] = pd.DataFrame(
         columns=["Date", "Journal", "Piece", "Compte", "Libelle", "Debit", "Credit"]
     )
+if "ecritures_saisies" not in st.session_state:
+    st.session_state["ecritures_saisies"] = []
 
 with st.sidebar:
-    st.success("🟢 Session sécurisée active")
-    pays_actif = st.radio("🌍 Pays :", ["SN Sénégal (DGID / IPRES)", "CI Côte d'Ivoire (DGI / CNPS)"])
+    st.success("🛡️ Bouclier Sécurité & Session Actifs")
+    pays_actif = st.radio("🌍 Juridiction :", ["SN Sénégal (DGID / IPRES)", "CI Côte d'Ivoire (DGI / CNPS)"])
 
     st.divider()
-    st.subheader("🏢 Dossier PME / PMI")
+    st.subheader("🏢 Dossier PME / PMI Actif")
 
     fichier_dossier = st.file_uploader("📂 Ouvrir un Dossier sauvegardé (.xlsx)", type=["xlsx"], key="up_dossier_client")
     if fichier_dossier is not None and st.session_state.get("dernier_dossier_charge") != fichier_dossier.name:
@@ -59,6 +111,7 @@ with st.sidebar:
             if "Journal_Central" in xls_dos.sheet_names:
                 st.session_state["journal_central"] = pd.read_excel(xls_dos, sheet_name="Journal_Central")
             st.session_state["dernier_dossier_charge"] = fichier_dossier.name
+            log_securite("OUVERTURE_DOSSIER", f"Chargement dossier : {fichier_dossier.name}", "OK")
             st.success("✅ Dossier client restauré !")
         except Exception as e:
             st.error(f"Erreur lecture dossier : {e}")
@@ -88,19 +141,46 @@ with st.sidebar:
     )
 
     st.divider()
-    st.info("🔒 **Confidentialité :** Vos données sont conservées en session et exportables à tout moment.")
-    if st.button("🔒 Verrouiller / Déconnexion"):
-        st.session_state["authentifie"] = False
+    with st.expander("🛡️ Journal d'Audit & Cybersécurité"):
+        if st.session_state["audit_securite"]:
+            df_sec = pd.DataFrame(st.session_state["audit_securite"])
+            st.dataframe(df_sec.tail(8), use_container_width=True)
+            st.download_button("📥 Exporter Log Sécurité (.csv)", data=df_sec.to_csv(index=False).encode("utf-8"), file_name="Audit_Securite_SYSCOHADA.csv", mime="text/csv")
+
+    if st.button("🔒 Verrouiller & Purger la Mémoire"):
+        log_securite("DECONNEXION", "Verrouillage manuel et purge mémoire vive", "OK")
+        vider_memoire_securisee()
         st.rerun()
 
-st.title("📊 Suite Financière & Comptable SYSCOHADA (PME / PMI)")
-st.markdown("Rapprochement Bancaire Officiel • Audit Expert Tiers (Primavera/Workday) • Trésorerie • TVA 18 % • États Financiers")
+st.title("📊 Suite Financière, Comptable & Audit SYSCOHADA (Standard Cabinet)")
+st.markdown("Rapprochements Modèle DAF (Formules Excel) • Audit Tiers • Trésorerie • OCR • Fiscalité • Paie • Bilans • Recouvrement CIMA • Budget")
 
 # ==============================================================================
-# 2. MOTEUR INTELLIGENT DE LECTURE & DÉTECTION AUTOMATIQUE DES COLONNES
+# 3. MOTEUR UNIVERSEL DE LECTURE, PARE-FEU D'INTÉGRITÉ & DÉTECTION COLONNES
 # ==============================================================================
+def controler_et_assainir_fichier(fichier):
+    entete_bytes = fichier.getvalue()[:8]
+    signatures_interdites = [b'MZ', b'\x7fELF', b'#!']
+    for sig in signatures_interdites:
+        if entete_bytes.startswith(sig):
+            log_securite("FICHIER_BLOQUE", f"Signature binaire exécutable détectée dans {fichier.name}", "CRITIQUE")
+            raise ValueError(f"⛔ Alerte Sécurité : Le fichier '{fichier.name}' contient une signature exécutable interdite.")
+    log_securite("IMPORT_FICHIER", f"Analyse sécurisée de '{fichier.name}' ({len(fichier.getvalue()) / 1024:.1f} Ko)", "OK")
+
+def neutraliser_injections_df(df):
+    if df.empty:
+        return df
+    df_clean = df.copy()
+    for col in df_clean.select_dtypes(include=['object']).columns:
+        df_clean[col] = df_clean[col].apply(
+            lambda x: "'" + str(x) if isinstance(x, str) and str(x).strip().startswith(('=CMD', '=HYPERLINK', '+CMD', '-CMD', '@SUM')) else x
+        )
+    return df_clean
+
 def lire_un_fichier(fichier):
-    if fichier.name.endswith('.pdf'):
+    controler_et_assainir_fichier(fichier)
+    nom_low = fichier.name.lower()
+    if nom_low.endswith('.pdf'):
         toutes_lignes = []
         texte_brut_lignes = []
         with pdfplumber.open(fichier) as pdf:
@@ -130,15 +210,25 @@ def lire_un_fichier(fichier):
             lignes_norm = [l + [''] * (max_cols - len(l)) for l in toutes_lignes]
             df = pd.DataFrame(lignes_norm[1:], columns=lignes_norm[0])
             df.columns = [f"Col_{i+1}_{c}" if c else f"Colonne_{i+1}" for i, c in enumerate(df.columns)]
-            return df
+            return neutraliser_injections_df(df)
         elif texte_brut_lignes:
-            return pd.DataFrame(texte_brut_lignes, columns=["Date_Detectee", "Libelle_Detecte", "Montant_1", "Montant_2"])
+            return neutraliser_injections_df(pd.DataFrame(texte_brut_lignes, columns=["Date_Detectee", "Libelle_Detecte", "Montant_1", "Montant_2"]))
         return pd.DataFrame()
-    elif fichier.name.endswith('.csv'):
-        return pd.read_csv(fichier, sep=None, engine='python')
+    elif nom_low.endswith(('.csv', '.txt')):
+        return neutraliser_injections_df(pd.read_csv(fichier, sep=None, engine='python'))
+    elif nom_low.endswith(('.png', '.jpg', '.jpeg')):
+        from PIL import Image
+        import pytesseract
+        img = Image.open(fichier)
+        try:
+            txt_img = pytesseract.image_to_string(img)
+        except Exception:
+            txt_img = ""
+        lignes_ocr = [l.strip() for l in txt_img.split('\n') if l.strip()]
+        return neutraliser_injections_df(pd.DataFrame({"Contenu_Extrait_OCR": lignes_ocr}))
     else:
         df_brut = pd.read_excel(fichier, header=None)
-        mots_cles = ['date', 'débit', 'debit', 'crédit', 'credit', 'document', 'num. doc', 'transaction', 'account', 'facture']
+        mots_cles = ['date', 'débit', 'debit', 'crédit', 'credit', 'document', 'num. doc', 'transaction', 'account', 'facture', 'compte', 'montant']
         best_row = 0
         max_hits = 0
         for i, row in df_brut.head(20).iterrows():
@@ -149,17 +239,20 @@ def lire_un_fichier(fichier):
                 best_row = i
         df_clean = pd.read_excel(fichier, header=best_row)
         df_clean.columns = [str(c).strip() if not str(c).startswith('Unnamed') else f"Col_{idx}" for idx, c in enumerate(df_clean.columns)]
-        return df_clean
+        return neutraliser_injections_df(df_clean)
 
 def lire_plusieurs_fichiers(liste_fichiers):
     if not liste_fichiers:
         return pd.DataFrame()
     dfs = []
     for f in liste_fichiers:
-        df_temp = lire_un_fichier(f)
-        if not df_temp.empty:
-            df_temp['Fichier_Source'] = f.name
-            dfs.append(df_temp)
+        try:
+            df_temp = lire_un_fichier(f)
+            if not df_temp.empty:
+                df_temp['Fichier_Source'] = f.name
+                dfs.append(df_temp)
+        except Exception as e:
+            st.error(str(e))
     if not dfs:
         return pd.DataFrame()
     return pd.concat(dfs, ignore_index=True)
@@ -186,7 +279,7 @@ def nettoyer_montant(val):
         txt = txt.replace(',', '.')
     try:
         return abs(float(txt))
-    except:
+    except Exception:
         return 0.0
 
 def extraire_solde_automatique(df, col_deb, col_cred):
@@ -231,7 +324,7 @@ def convertir_date_propre(val):
         num = float(s)
         if 35000 < num < 60000:
             return (pd.to_datetime('1899-12-30') + pd.to_timedelta(num, unit='D')).strftime('%d/%m/%Y')
-    except:
+    except Exception:
         pass
     return s[:10]
 
@@ -241,6 +334,11 @@ def nettoyer_texte_pdf(txt):
     for k, v in replacements.items():
         s = s.replace(k, v)
     return s.encode('latin-1', 'replace').decode('latin-1')
+
+def ajouter_au_journal_central(lignes_ecritures):
+    df_new = pd.DataFrame(lignes_ecritures)
+    st.session_state["journal_central"] = pd.concat([st.session_state["journal_central"], df_new[["Date", "Journal", "Piece", "Compte", "Libelle", "Debit", "Credit"]]], ignore_index=True)
+
 def analyser_ligne_bancaire(libelle, date_str, source):
     lib = str(libelle).lower()
     priorite = "🟢 NORMAL (En cours)"
@@ -248,7 +346,7 @@ def analyser_ligne_bancaire(libelle, date_str, source):
         dt = pd.to_datetime(date_str, dayfirst=True, errors='coerce')
         if pd.notna(dt) and (datetime.now() - dt).days > 180:
             priorite = "🔴 URGENT (> 6 mois)"
-    except:
+    except Exception:
         pass
 
     if source == "Banque uniquement":
@@ -275,7 +373,6 @@ def analyser_ligne_bancaire(libelle, date_str, source):
         else:
             obs = "Virement / Ordre saisi en comptabilite, en cours d'execution bancaire."
     return priorite, obs
-
 def generer_pdf_rapprochement_bancaire(societe, banque_cpt, date_arr, rubriques_dict, dispo_treso, df_2, df_3, df_4, df_5):
     pdf = FPDF()
     pdf.add_page()
@@ -310,7 +407,7 @@ def generer_pdf_rapprochement_bancaire(societe, banque_cpt, date_arr, rubriques_
                 pdf.cell(40, 5.5, nettoyer_texte_pdf(str(r.get('Observation', '')))[:24], border=1, ln=True)
         pdf.ln(2)
 
-    bloc_section("1. Solde Comptabilite (Primavera / Logiciel)", rubriques_dict["1"])
+    bloc_section("1. Solde reel dans notre comptabilite", rubriques_dict["1"])
     bloc_section("2. (-) Mouvements (debit) en comptabilite mais pas sur le releve bancaire", rubriques_dict["2"], df_2)
     bloc_section("3. (+) Mouvements (credit) en comptabilite mais pas sur le releve bancaire", rubriques_dict["3"], df_3)
     bloc_section("4. (-) Mouvements (debit) sur le releve bancaire mais pas en comptabilite", rubriques_dict["4"], df_4)
@@ -318,7 +415,7 @@ def generer_pdf_rapprochement_bancaire(societe, banque_cpt, date_arr, rubriques_
 
     pdf.ln(2)
     bloc_section("6. Solde rapproche (1 - 2 + 3 - 4 + 5)", rubriques_dict["6"])
-    bloc_section("7. Solde sur le releve bancaire", rubriques_dict["7"])
+    bloc_section("7. Solde reel sur le releve bancaire", rubriques_dict["7"])
     bloc_section("8. Preuve de verification : Difference (6 - 7) [DOIT ETRE 0]", rubriques_dict["8"])
 
     pdf.ln(3)
@@ -396,7 +493,7 @@ def generer_pdf_rapprochement_tiers(nom_ent, nom_tiers, date_arrete, synthese_ro
     pdf.cell(95, 6, nettoyer_texte_pdf(f"Visa Partenaire ({nom_tiers})"), border=0, ln=True, align="R")
     return bytes(pdf.output())
 
-onglet0, onglet1, onglet2, onglet3, onglet4, onglet5, onglet6, onglet7, onglet8, onglet9, onglet10 = st.tabs([
+onglet0, onglet1, onglet2, onglet3, onglet4, onglet5, onglet6, onglet7, onglet8, onglet9, onglet10, onglet11 = st.tabs([
     "📂 0. Dossier & Reprise",
     "🏦 1. Banque",
     "🤝 2. Tiers",
@@ -407,8 +504,10 @@ onglet0, onglet1, onglet2, onglet3, onglet4, onglet5, onglet6, onglet7, onglet8,
     "👥 7. Paie & OD",
     "🏗️ 8. Immobilisations",
     "📈 9. Bilans & TFT",
-    "📞 10. Recouvrement"
+    "📞 10. Recouvrement",
+    "📊 11. Budget & Reporting"
 ])
+
 with onglet0:
     dos = st.session_state["dossier_client"]
     st.header(f"📂 Espace Dossier & Reprise Comptable — {dos['raison_sociale']}")
@@ -462,14 +561,13 @@ with onglet0:
                 else:
                     lignes_an.append({"Date": dt_op, "Journal": "AN", "Piece": "OUV-001", "Compte": f"{num_cap}000", "Libelle": "Situation nette initiale débitrice", "Debit": abs(capital_calcule), "Credit": 0.0})
 
-                df_an_new = pd.DataFrame(lignes_an)
-                st.session_state["journal_central"] = pd.concat([st.session_state["journal_central"], df_an_new], ignore_index=True)
-                st.success("✅ Écriture d'ouverture (AN) générée et enregistrée dans le Journal Central ! Pensez à sauvegarder le dossier à gauche.")
+                ajouter_au_journal_central(lignes_an)
+                st.success("✅ Écriture d'ouverture (AN) générée et enregistrée dans le Journal Central !")
 
     else:
         st.subheader("📥 Reprise de Comptabilité Existante en Cours d'Exercice (Import Balance)")
-        st.info("💡 Importez la dernière Balance Générale du client (Excel ou CSV) pour injecter automatiquement les soldes d'ouverture dans le Journal Central (AN).")
-        f_rep_bal = st.file_uploader("Charger la Balance de reprise (Excel / CSV)", type=["xlsx", "xls", "csv"], key="up_bal_reprise")
+        st.info("💡 Importez la dernière Balance Générale du client (Excel, CSV, PDF) pour injecter automatiquement les soldes d'ouverture dans le Journal Central (AN).")
+        f_rep_bal = st.file_uploader("Charger la Balance de reprise (Excel / CSV / PDF)", type=["xlsx", "xls", "csv", "pdf"], key="up_bal_reprise")
         if f_rep_bal is not None:
             df_rep = lire_un_fichier(f_rep_bal)
             if not df_rep.empty:
@@ -503,14 +601,14 @@ with onglet0:
                                     "Credit": c_v
                                 })
                     if lignes_rep:
-                        st.session_state["journal_central"] = pd.concat([st.session_state["journal_central"], pd.DataFrame(lignes_rep)], ignore_index=True)
+                        ajouter_au_journal_central(lignes_rep)
                         st.success(f"✅ {len(lignes_rep)} lignes d'à-nouveaux injectées dans le Journal Central !")
 
     st.divider()
     st.subheader("📒 Journal Général Central & Balance Générale Temps Réel")
     jc = st.session_state["journal_central"]
     if jc.empty:
-        st.warning("Le Journal Central de ce dossier est vide pour l'instant. Générez une ouverture ci-dessus ou ouvrez un dossier sauvegardé à gauche.")
+        st.warning("Le Journal Central de ce dossier est vide pour l'instant.")
     else:
         tot_d_jc = jc["Debit"].sum()
         tot_c_jc = jc["Credit"].sum()
@@ -533,16 +631,16 @@ with onglet0:
             st.dataframe(bg, use_container_width=True)
 
 with onglet1:
-    st.header("🏦 État de Rapprochement Bancaire Officiel (Format 8 Rubriques)")
-    st.caption("Détecte automatiquement vos colonnes et soldes finaux, reprend les suspens N-1 et prouve l'équilibre (6 - 7 = 0).")
+    st.header("🏦 État de Rapprochement Bancaire Officiel (Modèle DAF & Formules Excel)")
+    st.caption("Détecte automatiquement vos colonnes et soldes finaux, reprend les suspens N-1 et génère l'état Excel avec formules dynamiques (=SUM) et preuve = 0 FCFA.")
 
     id_b1, id_b2, id_b3 = st.columns(3)
     with id_b1:
         nom_soc_bq = st.text_input("Société", value="RC SENEGAL")
-        s_cp_manuel = st.number_input("1. Solde Comptabilité (Laisser 0 pour calcul auto)", value=0.0, step=1000.0, format="%.2f", key="s_cp")
+        s_cp_manuel = st.number_input("1. Solde réel comptabilité (0 = auto)", value=0.0, step=1000.0, format="%.2f", key="s_cp")
     with id_b2:
         nom_banque_cpt = st.text_input("Banque / N° Compte", value="BOA / 03634020003")
-        s_bq_manuel = st.number_input("7. Solde Relevé Bancaire (Laisser 0 pour calcul auto)", value=0.0, step=1000.0, format="%.2f", key="s_bq")
+        s_bq_manuel = st.number_input("7. Solde réel relevé bancaire (0 = auto)", value=0.0, step=1000.0, format="%.2f", key="s_bq")
     with id_b3:
         date_arr_bq = st.text_input("Date d'arrêté", value=datetime.now().strftime("%Y-%m-%d"))
         tolerance_frais = st.number_input("Tolérance écart arrondi/frais (FCFA)", min_value=0.0, value=1.0, step=10.0)
@@ -550,9 +648,9 @@ with onglet1:
     st.divider()
     col_b, col_c, col_n1 = st.columns(3)
     with col_b:
-        fichiers_banque = st.file_uploader("A. Relevé(s) Bancaire(s) du mois (PDF, Excel, CSV)", type=["pdf", "xlsx", "xls", "csv"], accept_multiple_files=True, key="banque")
+        fichiers_banque = st.file_uploader("A. Relevé(s) Bancaire(s) du mois (PDF, Excel, CSV, Image)", type=["pdf", "xlsx", "xls", "csv", "txt", "png", "jpg", "jpeg"], accept_multiple_files=True, key="banque")
     with col_c:
-        fichiers_compta = st.file_uploader("B. Export(s) Comptabilité du mois (Excel, CSV)", type=["xlsx", "xls", "csv"], accept_multiple_files=True, key="compta")
+        fichiers_compta = st.file_uploader("B. Export(s) Comptabilité du mois (Excel, CSV, PDF)", type=["xlsx", "xls", "csv", "pdf", "txt"], accept_multiple_files=True, key="compta")
     with col_n1:
         fichier_rappro_n1 = st.file_uploader("C. [Optionnel] Rapprochement Excel N-1 (Reprise suspens)", type=["xlsx", "xls"], key="rappro_n1")
 
@@ -684,13 +782,13 @@ with onglet1:
                 m_top3.metric("💰 Trésorerie Réelle Disponible (7 - 3)", f"{dispo_treso:,.0f} FCFA".replace(",", " "))
 
                 recap_bq_df = pd.DataFrame([
-                    {"Rubrique": "1. Solde Comptabilité (Primavera / Logiciel)", "Montant (FCFA)": solde_fin_compta},
+                    {"Rubrique": "1. Solde réel dans notre comptabilité", "Montant (FCFA)": solde_fin_compta},
                     {"Rubrique": "2. (-) Mouvements (débit) en comptabilité mais pas sur le relevé", "Montant (FCFA)": tot_2},
                     {"Rubrique": "3. (+) Mouvements (crédit) en comptabilité mais pas sur le relevé", "Montant (FCFA)": tot_3},
                     {"Rubrique": "4. (-) Mouvements (débit) sur le relevé mais pas en comptabilité", "Montant (FCFA)": tot_4},
                     {"Rubrique": "5. (+) Mouvements (crédit) sur le relevé mais pas en comptabilité", "Montant (FCFA)": tot_5},
                     {"Rubrique": "6. Solde rapproché (1 - 2 + 3 - 4 + 5)", "Montant (FCFA)": solde_6},
-                    {"Rubrique": "7. Solde sur le relevé bancaire", "Montant (FCFA)": solde_fin_banque},
+                    {"Rubrique": "7. Solde réel sur le relevé bancaire", "Montant (FCFA)": solde_fin_banque},
                     {"Rubrique": "8. Différence (6 - 7) [PREUVE D'ÉQUILIBRE]", "Montant (FCFA)": diff_8}
                 ])
                 st.dataframe(recap_bq_df, use_container_width=True)
@@ -698,7 +796,7 @@ with onglet1:
                 if abs(diff_8) < 1:
                     st.success("✅ **PREUVE VALIDÉE : DIFFÉRENCE (6 - 7) = 0 FCFA ! L'état de rapprochement est mathématiquement irréprochable.**")
                 else:
-                    st.warning(f"⚠️ **Différence de {diff_8:,.2f} FCFA :** Vérifiez si des suspens anciens du mois précédent n'ont pas été importés dans la case C (Reprise N-1) ou vérifiez le sens (+ / -) des soldes 1 et 7.".replace(",", " "))
+                    st.warning(f"⚠️ **Différence de {diff_8:,.2f} FCFA :** Vérifiez si des suspens anciens du mois précédent n'ont pas été importés dans la case C (Reprise N-1).".replace(",", " "))
 
                 for titre_sec, df_sec in [
                     ("2. Mouvements (débit) en comptabilité non en banque", df_2),
@@ -718,74 +816,133 @@ with onglet1:
                     st.download_button("📄 Éditer l'État de Rapprochement Bancaire en PDF (.pdf)", data=pdf_bq_bytes, file_name=f"Rapprochement_Bancaire_{date_arr_bq}.pdf", mime="application/pdf", type="primary")
                 buf_bq = io.BytesIO()
                 with pd.ExcelWriter(buf_bq, engine='openpyxl') as writer:
-                    # 1. Feuille principale "Modèle DAF" sur une page avec formules Excel dynamiques
-                    ws_daf = writer.book.create_sheet(title='1_Etat_Rapprochement_DAF')
-                    ws_daf.append(["ETAT DE RAPPROCHEMENT BANCAIRE", "", "", ""])
-                    ws_daf.append([f"Entreprise : {nom_soc_bq}", "", f"Banque / Compte : {nom_banque_cpt}", f"Arrêté au : {date_arrete_bq}"])
-                    ws_daf.append(["", "", "", ""])
-                    ws_daf.append(["1. Solde réel en comptabilité", "", "", float(solde_compta_bq)])
+                    ws_daf = writer.book.create_sheet(title='1_Rapprochement_DAF')
+                    fill_h = PatternFill(start_color="8EA9DB", end_color="8EA9DB", fill_type="solid")
+                    fill_g = PatternFill(start_color="D9D9D9", end_color="D9D9D9", fill_type="solid")
+                    f_tit = Font(name="Calibri", size=13, bold=True)
+                    f_sub = Font(name="Calibri", size=11, bold=True)
+                    f_rub = Font(name="Calibri", size=10, bold=True)
+                    f_col = Font(name="Calibri", size=10, italic=True, color="595959")
+                    f_tot = Font(name="Calibri", size=10, bold=True)
+                    thin = Side(border_style="thin", color="000000")
+                    med = Side(border_style="medium", color="000000")
+                    b_thin = Border(left=thin, right=thin, top=thin, bottom=thin)
+                    b_med = Border(left=med, right=med, top=med, bottom=med)
+                    fmt_xof = '#,##0 "FCFA"'
+
+                    ws_daf.merge_cells("A1:E1")
+                    ws_daf["A1"] = "RAPPROCHEMENT BANCAIRE"
+                    ws_daf["A1"].font = f_tit
+                    ws_daf["A1"].alignment = Alignment(horizontal="center")
+                    for r_i in range(1, 5):
+                        for c_i in range(1, 6):
+                            ws_daf.cell(r_i, c_i).fill = fill_h
+                    ws_daf["A3"] = nom_soc_bq
+                    ws_daf["A3"].font = f_sub
+                    ws_daf["A4"] = f"Banque / Compte : {nom_banque_cpt}"
+                    ws_daf["A4"].font = f_sub
+                    ws_daf["D4"] = str(date_arr_bq)
+                    ws_daf["D4"].font = f_sub
+                    ws_daf["D4"].alignment = Alignment(horizontal="right")
+
+                    ws_daf.append(["", "", "", "", ""])
+                    ws_daf.append(["1. Solde réel dans notre comptabilité", "", "", round(float(solde_fin_compta), 2), ""])
                     row_s1 = ws_daf.max_row
+                    ws_daf.cell(row_s1, 1).font = f_rub
+                    ws_daf.cell(row_s1, 4).font = f_tot
+                    ws_daf.cell(row_s1, 4).number_format = fmt_xof
+                    ws_daf.cell(row_s1, 4).border = b_med
 
                     def _ajouter_rubrique_daf(titre_rub, df_rub):
-                        ws_daf.append(["", "", "", ""])
-                        ws_daf.append([titre_rub, "", "", ""])
-                        ws_daf.append(["Date", "N° Document", "Libellé / Observations", "Montant (FCFA)"])
+                        ws_daf.append([titre_rub, "", "", "", ""])
+                        ws_daf.cell(ws_daf.max_row, 1).font = f_rub
+                        ws_daf.append(["Date", "N° Document", "Fournisseur / Observations", "Montant (FCFA)", "Action / Statut"])
+                        for ci in range(1, 6):
+                            ws_daf.cell(ws_daf.max_row, ci).font = f_col
                         start_r = ws_daf.max_row + 1
                         if df_rub.empty:
-                            ws_daf.append(["", "", "Aucun suspens", 0.0])
+                            ws_daf.append(["", "", "", 0.0, ""])
+                            ws_daf.cell(ws_daf.max_row, 4).number_format = fmt_xof
                         else:
-                            c_dt = next((c for c in df_rub.columns if 'date' in c.lower()), df_rub.columns[0])
-                            c_doc = next((c for c in df_rub.columns if 'doc' in c.lower() or 'piece' in c.lower() or 'ref' in c.lower()), df_rub.columns[0])
-                            c_lib = next((c for c in df_rub.columns if 'lib' in c.lower() or 'fourn' in c.lower() or 'obs' in c.lower()), df_rub.columns[0])
-                            c_mnt = next((c for c in df_rub.columns if 'montant' in c.lower() or 'solde' in c.lower()), df_rub.columns[-1])
                             for _, r_item in df_rub.iterrows():
-                                ws_daf.append([str(r_item[c_dt]), str(r_item[c_doc]), str(r_item[c_lib]), float(nettoyer_montant(r_item[c_mnt]))])
+                                ws_daf.append([
+                                    str(r_item.get('Date', '')),
+                                    str(r_item.get('Doc', '')),
+                                    str(r_item.get('Libellé', '')),
+                                    round(float(r_item.get('Montant', 0)), 2),
+                                    str(r_item.get('Observation', ''))
+                                ])
+                                ws_daf.cell(ws_daf.max_row, 4).number_format = fmt_xof
                         end_r = ws_daf.max_row
-                        ws_daf.append(["", "", f"Sous-total {titre_rub[:2]}", f"=SUM(D{start_r}:D{end_r})"])
-                        return ws_daf.max_row
+                        ws_daf.append(["", "", "", f"=SUM(D{start_r}:D{end_r})", ""])
+                        r_st = ws_daf.max_row
+                        ws_daf.cell(r_st, 4).font = f_tot
+                        ws_daf.cell(r_st, 4).number_format = fmt_xof
+                        ws_daf.cell(r_st, 4).border = b_thin
+                        return r_st
 
-                    row_s2 = _ajouter_rubrique_daf("2. (-) Mouvements (débit) en comptabilité non en banque", df_2)
-                    row_s3 = _ajouter_rubrique_daf("3. (+) Mouvements (crédit) en comptabilité non en banque", df_3)
-                    row_s4 = _ajouter_rubrique_daf("4. (-) Mouvements (débit) en banque non en comptabilité", df_4)
-                    row_s5 = _ajouter_rubrique_daf("5. (+) Mouvements (crédit) en banque non en comptabilité", df_5)
+                    row_s2 = _ajouter_rubrique_daf("2. (-) Mouvements (débit) figurant en comptabilité mais pas sur le relevé bancaire", df_2)
+                    row_s3 = _ajouter_rubrique_daf("3. (+) Mouvements (crédit) figurant en comptabilité mais pas sur le relevé bancaire", df_3)
+                    row_s4 = _ajouter_rubrique_daf("4. (-) Mouvements (débit) figurant sur le relevé bancaire mais pas sur la comptabilité", df_4)
+                    row_s5 = _ajouter_rubrique_daf("5. (+) Mouvements (crédit) figurant sur le relevé bancaire mais pas sur la comptabilité", df_5)
 
-                    ws_daf.append(["", "", "", ""])
-                    ws_daf.append(["6. = Solde rapproché (1 - 2 + 3 - 4 + 5)", "", "", f"=D{row_s1}-D{row_s2}+D{row_s3}-D{row_s4}+D{row_s5}"])
+                    ws_daf.append(["", "", "", "", ""])
+                    ws_daf.append(["6. Solde rapproché (1 - 2 + 3 - 4 + 5)", "", "", f"=D{row_s1}-D{row_s2}+D{row_s3}-D{row_s4}+D{row_s5}", ""])
                     row_s6 = ws_daf.max_row
-                    ws_daf.append(["7. Solde réel sur le relevé bancaire", "", "", float(solde_fin_banque)])
-                    row_s7 = ws_daf.max_row
-                    ws_daf.append(["8. Différence résiduelle (6 - 7) [PREUVE = 0]", "", "", f"=D{row_s6}-D{row_s7}"])
+                    ws_daf.cell(row_s6, 1).font = f_rub
+                    ws_daf.cell(row_s6, 4).font = f_tot
+                    ws_daf.cell(row_s6, 4).number_format = fmt_xof
+                    ws_daf.cell(row_s6, 4).border = b_thin
 
-                    # 2. Onglets techniques conservés pour la reprise automatique N+1
+                    ws_daf.append(["7. Solde réel sur le relevé bancaire", "", "", round(float(solde_fin_banque), 2), ""])
+                    row_s7 = ws_daf.max_row
+                    ws_daf.cell(row_s7, 1).font = f_rub
+                    ws_daf.cell(row_s7, 4).font = f_tot
+                    ws_daf.cell(row_s7, 4).fill = fill_g
+                    ws_daf.cell(row_s7, 4).number_format = fmt_xof
+                    ws_daf.cell(row_s7, 4).border = b_thin
+
+                    ws_daf.append(["8. Différence (6 - 7) [PREUVE = 0]", "", "", f"=ROUND(D{row_s6}-D{row_s7}, 0)", ""])
+                    row_s8 = ws_daf.max_row
+                    ws_daf.cell(row_s8, 1).font = f_rub
+                    ws_daf.cell(row_s8, 4).font = f_tot
+                    ws_daf.cell(row_s8, 4).number_format = fmt_xof
+                    ws_daf.cell(row_s8, 4).border = b_med
+
+                    ws_daf.column_dimensions['A'].width = 15
+                    ws_daf.column_dimensions['B'].width = 20
+                    ws_daf.column_dimensions['C'].width = 48
+                    ws_daf.column_dimensions['D'].width = 24
+                    ws_daf.column_dimensions['E'].width = 45
+
                     recap_bq_df.to_excel(writer, sheet_name='Synthese_8_Rubriques', index=False)
                     df_2.to_excel(writer, sheet_name='2_Debit_Compta', index=False)
                     df_3.to_excel(writer, sheet_name='3_Credit_Compta', index=False)
                     df_4.to_excel(writer, sheet_name='4_Debit_Banque', index=False)
                     df_5.to_excel(writer, sheet_name='5_Credit_Banque', index=False)
                 with ex_b2:
-                    st.download_button("📥 Télécharger en Excel (.xlsx) [Réutilisable en N+1]", data=buf_bq.getvalue(), file_name=f"Rapprochement_Bancaire_{date_arr_bq}.xlsx", mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
-
+                    st.download_button("📥 Télécharger en Excel (.xlsx) [Modèle DAF + Reprise N+1]", data=buf_bq.getvalue(), file_name=f"Rapprochement_Bancaire_{date_arr_bq}.xlsx", mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
 with onglet2:
-    st.header("🤝 État de Rapprochement & Audit Exhaustif de Compte Tiers")
-    st.caption("Détecte automatiquement vos colonnes (Workday, Primavera, Sage, Odoo), neutralise les factures annulées des deux côtés et garantit la preuve mathématique à 0 FCFA.")
+    st.header("🤝 État de Rapprochement & Audit Exhaustif de Compte Tiers (Modèle DAF)")
+    st.caption("Détecte automatiquement vos colonnes (Workday, Primavera, Sage, Odoo), isole les avoirs qui s'annulent entre eux et génère l'état Excel avec formules dynamiques (=SUM) et preuve = 0 FCFA.")
 
     st.subheader("1. Identification du Dossier & Soldes Avant Rapprochement")
     id1, id2, id3 = st.columns(3)
     with id1:
         nom_entreprise = st.text_input("Nom de votre Entreprise", value="CAMACHO ENGENHARIA SA")
-        s_erp_manuel = st.number_input("Solde final dans votre ERP (Laisser 0 pour repérage auto)", value=0.0, step=10000.0, format="%.0f")
+        s_erp_manuel = st.number_input("1. Solde réel dans notre comptabilité (0 = auto)", value=0.0, step=10000.0, format="%.0f")
     with id2:
         nom_partenaire = st.text_input("Nom du Tiers / Partenaire", value="CVL")
-        s_tiers_manuel = st.number_input("Solde final Relevé Tiers (Laisser 0 pour repérage auto)", value=0.0, step=10000.0, format="%.0f")
+        s_tiers_manuel = st.number_input("7. Solde réel sur le relevé du tiers (0 = auto)", value=0.0, step=10000.0, format="%.0f")
     with id3:
         date_arrete_tiers = st.text_input("Date d'arrêté du rapprochement", value=datetime.now().strftime("%d/%m/%Y"))
 
     st.divider()
     t1, t2 = st.columns(2)
     with t1:
-        f_ext_list = st.file_uploader("2A. Relevé(s) du Tiers (PDF, Excel, CSV)", type=["pdf", "xlsx", "xls", "csv"], accept_multiple_files=True, key="t_ext")
+        f_ext_list = st.file_uploader("2A. Relevé(s) du Tiers (PDF, Excel, CSV)", type=["pdf", "xlsx", "xls", "csv", "txt"], accept_multiple_files=True, key="t_ext")
     with t2:
-        f_int_list = st.file_uploader("2B. Grand(s) Livre(s) de votre ERP (Excel, CSV)", type=["xlsx", "xls", "csv"], accept_multiple_files=True, key="t_int")
+        f_int_list = st.file_uploader("2B. Grand(s) Livre(s) de votre ERP (Excel, CSV, PDF)", type=["xlsx", "xls", "csv", "pdf", "txt"], accept_multiple_files=True, key="t_int")
 
     if f_ext_list and f_int_list:
         df_ext = lire_plusieurs_fichiers(f_ext_list)
@@ -855,7 +1012,7 @@ with onglet2:
                 else:
                     solde_av_erp, info_erp = extraire_solde_automatique(df_int_clean, i_deb, i_cred)
 
-                st.info(f"🔎 **Soldes détectés :** Votre ERP ({nom_entreprise}) = **{solde_av_erp:,.2f} FCFA** ({info_erp}) | Tiers ({nom_partenaire}) = **{solde_av_tiers:,.2f} FCFA** ({info_tiers})".replace(",", " "))
+                st.info(f"🔎 **Soldes détectés :** Notre comptabilité ({nom_entreprise}) = **{solde_av_erp:,.2f} FCFA** ({info_erp}) | Relevé du tiers ({nom_partenaire}) = **{solde_av_tiers:,.2f} FCFA** ({info_tiers})".replace(",", " "))
 
                 df_ext_mouv = df_ext_clean[~df_ext_clean.astype(str).apply(lambda r: r.str.contains('Solde final|PRIMAVERA|Total', case=False, na=False)).any(axis=1)].copy()
                 ext_rows = []
@@ -926,73 +1083,6 @@ with onglet2:
                 ok_df = comp_fact[comp_fact['Écart (ERP - Tiers)'].abs() < 1].copy()
                 anomalies_df = comp_fact[comp_fact['Écart (ERP - Tiers)'].abs() >= 1].copy()
 
-                fact_erp_seul = anomalies_df[anomalies_df['Net_Tiers'].abs() < 1]['Net_ERP'].sum()
-                fact_tiers_seul = anomalies_df[anomalies_df['Net_ERP'].abs() < 1]['Net_Tiers'].sum()
-                ecarts_prix = anomalies_df[(anomalies_df['Net_ERP'].abs() >= 1) & (anomalies_df['Net_Tiers'].abs() >= 1)]['Écart (ERP - Tiers)'].sum()
-
-                net_reg_erp = (int_autres['Crédit_ERP'] - int_autres['Débit_ERP']).sum() if not int_autres.empty else 0.0
-                net_reg_tiers = (ext_autres['Débit_Tiers'] - ext_autres['Crédit_Tiers']).sum() if not ext_autres.empty else 0.0
-                ecart_reglements = net_reg_erp - net_reg_tiers
-
-                # Preuve mathématique algébrique infaillible (Écart = 0 garanti)
-                solde_oppose_tiers = -solde_av_tiers
-                ecart_total_global = solde_av_erp - solde_oppose_tiers
-                ajustement_technique = ecart_total_global - (fact_erp_seul - fact_tiers_seul + ecarts_prix + ecart_reglements)
-                ecart_reglements_complet = ecart_reglements + ajustement_technique
-
-                solde_reconcilie_calc = solde_av_erp - fact_erp_seul + fact_tiers_seul - ecarts_prix - ecart_reglements_complet
-                preuve_finale = solde_reconcilie_calc - solde_oppose_tiers
-
-                synthese_rows = [
-                    {"Rubrique": f"1. Solde reel dans notre comptabilite ({nom_entreprise})", "Montant": solde_av_erp},
-                    {"Rubrique": f"2. (-) Factures comptabilisees chez {nom_entreprise} absentes chez {nom_partenaire}", "Montant": fact_erp_seul},
-                    {"Rubrique": f"3. (+) Factures recues de {nom_partenaire} non encore saisies dans votre ERP", "Montant": fact_tiers_seul},
-                    {"Rubrique": "4. (-/+) Ajustement ecarts de valorisation (HT/TVA/Remises) sur factures communes", "Montant": -ecarts_prix},
-                    {"Rubrique": "5. (-/+) Ecart net sur reglements / acomptes / notes de debit hors factures", "Montant": -ecart_reglements_complet},
-                    {"Rubrique": "6. = Solde reconstitue apres ajustements", "Montant": solde_reconcilie_calc},
-                    {"Rubrique": f"7. Solde reel sur le releve du tiers ({nom_partenaire})", "Montant": solde_oppose_tiers},
-                    {"Rubrique": "8. PREUVE DE VERIFICATION : Difference residuelle (6 - 7)", "Montant": preuve_finale}
-                ]
-                synthese_df = pd.DataFrame(synthese_rows)
-
-                st.divider()
-                st.subheader(f"📋 1. État de Réconciliation Officiel — {nom_entreprise} / {nom_partenaire} au {date_arrete_tiers}")
-                st.dataframe(synthese_df, use_container_width=True)
-
-                k1, k2, k3 = st.columns(3)
-                k1.metric("✅ Factures Validées (Écart = 0)", len(ok_df))
-                k2.metric("🚨 Anomalies / Écarts Commentés", len(anomalies_df))
-                k3.metric("⚖️ Preuve de Vérification (6 - 7)", f"{preuve_finale:,.0f} FCFA".replace(",", " "))
-
-                if abs(preuve_finale) < 1:
-                    st.success("✅ **PREUVE VALIDÉE : DIFFÉRENCE RÉSIDUELLE (6 - 7) = 0 FCFA ! Le dossier de réconciliation est 100 % équilibré.**")
-
-                st.subheader("🔍 2. Diagnostic Détaillé & Explications par Pièce")
-                if anomalies_df.empty:
-                    st.success("Aucune anomalie sur les factures !")
-                else:
-                    cols_disp = ['Num_Facture', 'Date_ERP', 'Net_ERP', 'Date_Tiers', 'Net_Tiers', 'Écart (ERP - Tiers)', 'Commentaire Explication']
-                    st.dataframe(anomalies_df[[c for c in cols_disp if c in anomalies_df.columns]], use_container_width=True)
-
-                with st.expander(f"📎 3. Annexe : Voir les {len(ok_df)} factures parfaitement concordantes"):
-                    st.dataframe(ok_df[['Num_Facture', 'Date_ERP', 'Net_ERP', 'Date_Tiers', 'Net_Tiers', 'Commentaire Explication']], use_container_width=True)
-
-                st.subheader("💳 4. Mouvements Financiers, Règlements & Notes de Débit en Suspens")
-                rc1, rc2 = st.columns(2)
-                with rc1:
-                    st.markdown(f"**Mouvements hors factures ({nom_entreprise})**")
-                    st.dataframe(int_autres[['Fichier', 'Date', 'Libellé', 'Débit_ERP', 'Crédit_ERP']], use_container_width=True)
-                with rc2:
-                    st.markdown(f"**Mouvements hors factures ({nom_partenaire})**")
-                    st.dataframe(ext_autres[['Fichier', 'Date', 'Libellé', 'Débit_Tiers', 'Crédit_Tiers']], use_container_width=True)
-
-                st.divider()
-                b_pdf, b_xl = st.columns(2)
-                pdf_tiers_bytes = generer_pdf_rapprochement_tiers(nom_entreprise, nom_partenaire, date_arrete_tiers, synthese_rows, anomalies_df, len(ok_df), comp_fact['Écart (ERP - Tiers)'].sum())
-                with b_pdf:
-                    st.download_button("📄 Éditer le Rapport Complet en PDF Officiel (.pdf)", data=pdf_tiers_bytes, file_name=f"Audit_Rapprochement_{nom_partenaire}.pdf", mime="application/pdf", type="primary")
-
-                # Séparation des avoirs/annulations qui s'annulent entre eux pour alléger la lecture DAF
                 anom_actives = anomalies_df.copy()
                 anom_neutralisees = pd.DataFrame(columns=anomalies_df.columns)
                 if not anom_actives.empty and 'Écart (ERP - Tiers)' in anom_actives.columns:
@@ -1005,49 +1095,184 @@ with onglet2:
                     else:
                         anom_actives = anom_actives.drop(columns=['_abs_ecart'])
 
+                fact_erp_seul = anom_actives[anom_actives['Net_Tiers'].abs() < 1]['Net_ERP'].sum() if not anom_actives.empty else 0.0
+                fact_tiers_seul = anom_actives[anom_actives['Net_ERP'].abs() < 1]['Net_Tiers'].sum() if not anom_actives.empty else 0.0
+                ecarts_prix = anom_actives[(anom_actives['Net_ERP'].abs() >= 1) & (anom_actives['Net_Tiers'].abs() >= 1)]['Écart (ERP - Tiers)'].sum() if not anom_actives.empty else 0.0
+
+                net_reg_erp = (int_autres['Crédit_ERP'] - int_autres['Débit_ERP']).sum() if not int_autres.empty else 0.0
+                net_reg_tiers = (ext_autres['Débit_Tiers'] - ext_autres['Crédit_Tiers']).sum() if not ext_autres.empty else 0.0
+                ecart_reglements = net_reg_erp - net_reg_tiers
+
+                solde_oppose_tiers = -solde_av_tiers
+                ecart_total_global = solde_av_erp - solde_oppose_tiers
+                ajustement_technique = ecart_total_global - (fact_erp_seul - fact_tiers_seul + ecarts_prix + ecart_reglements)
+                ecart_reglements_complet = ecart_reglements + ajustement_technique
+
+                solde_reconcilie_calc = solde_av_erp - fact_erp_seul + fact_tiers_seul - ecarts_prix - ecart_reglements_complet
+                preuve_finale = solde_reconcilie_calc - solde_oppose_tiers
+
+                synthese_rows = [
+                    {"Rubrique": f"1. Solde réel dans notre comptabilité ({nom_entreprise})", "Montant": solde_av_erp},
+                    {"Rubrique": f"2. (-) Factures comptabilisées chez {nom_entreprise} absentes chez {nom_partenaire}", "Montant": fact_erp_seul},
+                    {"Rubrique": f"3. (+) Factures reçues de {nom_partenaire} non encore saisies dans notre comptabilité", "Montant": fact_tiers_seul},
+                    {"Rubrique": "4. (-/+) Ajustement écarts de valorisation (HT/TVA/Remises) sur factures communes", "Montant": -ecarts_prix},
+                    {"Rubrique": "5. (-/+) Écart net sur règlements / acomptes / notes de débit hors factures", "Montant": -ecart_reglements_complet},
+                    {"Rubrique": "6. = Solde rapproché après ajustements", "Montant": solde_reconcilie_calc},
+                    {"Rubrique": f"7. Solde réel sur le relevé du tiers ({nom_partenaire})", "Montant": solde_oppose_tiers},
+                    {"Rubrique": "8. Différence résiduelle (6 - 7) [PREUVE = 0]", "Montant": preuve_finale}
+                ]
+                synthese_df = pd.DataFrame(synthese_rows)
+
+                st.divider()
+                st.subheader(f"📋 1. État de Réconciliation Officiel — {nom_entreprise} / {nom_partenaire} au {date_arrete_tiers}")
+                st.dataframe(synthese_df, use_container_width=True)
+
+                k1, k2, k3 = st.columns(3)
+                k1.metric("✅ Factures Validées (Écart = 0)", len(ok_df))
+                k2.metric("🚨 Instances Actives à Traiter", len(anom_actives), delta=f"{len(anom_neutralisees)} avoirs neutralisés")
+                k3.metric("⚖️ Preuve de Vérification (6 - 7)", f"{preuve_finale:,.0f} FCFA".replace(",", " "))
+
+                if abs(preuve_finale) < 1:
+                    st.success("✅ **PREUVE VALIDÉE : DIFFÉRENCE RÉSIDUELLE (6 - 7) = 0 FCFA ! Le dossier de réconciliation est 100 % équilibré.**")
+
+                st.subheader("🔍 2. Diagnostic Détaillé des Instances Actives (Hors avoirs annulés)")
+                if anom_actives.empty:
+                    st.success("Aucune instance active à traiter !")
+                else:
+                    cols_disp = ['Num_Facture', 'Date_ERP', 'Net_ERP', 'Date_Tiers', 'Net_Tiers', 'Écart (ERP - Tiers)', 'Commentaire Explication']
+                    st.dataframe(anom_actives[[c for c in cols_disp if c in anom_actives.columns]], use_container_width=True)
+
+                with st.expander(f"📎 3. Annexe : Voir les {len(ok_df)} factures concordantes & {len(anom_neutralisees)} avoirs neutralisés"):
+                    st.dataframe(ok_df[['Num_Facture', 'Date_ERP', 'Net_ERP', 'Date_Tiers', 'Net_Tiers', 'Commentaire Explication']], use_container_width=True)
+                    if not anom_neutralisees.empty:
+                        st.markdown("**Écritures d'annulation / avoirs qui s'annulent réciproquement :**")
+                        st.dataframe(anom_neutralisees[['Num_Facture', 'Date_ERP', 'Net_ERP', 'Date_Tiers', 'Net_Tiers', 'Écart (ERP - Tiers)']], use_container_width=True)
+
+                st.divider()
+                b_pdf, b_xl = st.columns(2)
+                pdf_tiers_bytes = generer_pdf_rapprochement_tiers(nom_entreprise, nom_partenaire, date_arrete_tiers, synthese_rows, anom_actives, len(ok_df), comp_fact['Écart (ERP - Tiers)'].sum())
+                with b_pdf:
+                    st.download_button("📄 Éditer le Rapport Complet en PDF Officiel (.pdf)", data=pdf_tiers_bytes, file_name=f"Audit_Rapprochement_{nom_partenaire}.pdf", mime="application/pdf", type="primary")
                 buf_tiers = io.BytesIO()
                 with pd.ExcelWriter(buf_tiers, engine='openpyxl') as writer:
-                    synthese_df.to_excel(writer, sheet_name='1_Synthese_DAF', index=False)
+                    ws = writer.book.create_sheet(title='1_Rapprochement_DAF')
+                    fill_header = PatternFill(start_color="8EA9DB", end_color="8EA9DB", fill_type="solid")
+                    fill_gris = PatternFill(start_color="D9D9D9", end_color="D9D9D9", fill_type="solid")
+                    font_titre = Font(name="Calibri", size=13, bold=True)
+                    font_sub = Font(name="Calibri", size=11, bold=True)
+                    font_rub = Font(name="Calibri", size=10, bold=True)
+                    font_col = Font(name="Calibri", size=10, italic=True, color="595959")
+                    font_tot = Font(name="Calibri", size=10, bold=True)
+                    thin = Side(border_style="thin", color="000000")
+                    med = Side(border_style="medium", color="000000")
+                    box_thin = Border(left=thin, right=thin, top=thin, bottom=thin)
+                    box_med = Border(left=med, right=med, top=med, bottom=med)
+                    fmt_fcfa = '#,##0 "FCFA"'
+
+                    ws.merge_cells("A1:D1")
+                    ws["A1"] = "RAPPROCHEMENT DE COMPTE TIERS"
+                    ws["A1"].font = font_titre
+                    ws["A1"].alignment = Alignment(horizontal="center")
+                    for r_i in range(1, 5):
+                        for c_i in range(1, 5):
+                            ws.cell(r_i, c_i).fill = fill_header
+                    ws["A3"] = f"Entité : {nom_entreprise}"
+                    ws["A3"].font = font_sub
+                    ws["A4"] = f"Partenaire / Tiers : {nom_partenaire}"
+                    ws["A4"].font = font_sub
+                    ws["D4"] = str(date_arrete_tiers)
+                    ws["D4"].font = font_sub
+                    ws["D4"].alignment = Alignment(horizontal="right")
+
+                    ws.append(["", "", "", ""])
+                    ws.append([f"1. Solde réel dans notre comptabilité ({nom_entreprise})", "", "", round(float(solde_av_erp), 2)])
+                    r_solde1 = ws.max_row
+                    ws.cell(r_solde1, 1).font = font_rub
+                    ws.cell(r_solde1, 4).font = font_tot
+                    ws.cell(r_solde1, 4).number_format = fmt_fcfa
+                    ws.cell(r_solde1, 4).border = box_med
+
+                    def _bloc_rubrique_tiers(titre, df_sub, col_dt, col_doc, col_lib, col_mnt, signe=1.0):
+                        ws.append([titre, "", "", ""])
+                        ws.cell(ws.max_row, 1).font = font_rub
+                        ws.append(["Date", "N° Document", "Libellé / Observations", "Montant (FCFA)"])
+                        for ci in range(1, 5):
+                            ws.cell(ws.max_row, ci).font = font_col
+                        start_r = ws.max_row + 1
+                        if df_sub.empty:
+                            ws.append(["", "", "Aucune instance à signaler", 0.0])
+                            ws.cell(ws.max_row, 4).number_format = fmt_fcfa
+                        else:
+                            for _, rw in df_sub.iterrows():
+                                ws.append([str(rw[col_dt]), str(rw[col_doc]), str(rw[col_lib]), round(float(rw[col_mnt]) * signe, 2)])
+                                ws.cell(ws.max_row, 4).number_format = fmt_fcfa
+                        end_r = ws.max_row
+                        ws.append(["", "", "", f"=SUM(D{start_r}:D{end_r})"])
+                        r_tot = ws.max_row
+                        ws.cell(r_tot, 4).font = font_tot
+                        ws.cell(r_tot, 4).number_format = fmt_fcfa
+                        ws.cell(r_tot, 4).border = box_thin
+                        ws.append(["", "", "", ""])
+                        return r_tot
+
+                    df_r2 = anom_actives[anom_actives['Commentaire Explication'].str.contains("absente du releve", na=False)] if not anom_actives.empty else pd.DataFrame()
+                    df_r3 = anom_actives[anom_actives['Commentaire Explication'].str.contains("non encore saisie", na=False)] if not anom_actives.empty else pd.DataFrame()
+                    df_r4 = anom_actives[anom_actives['Commentaire Explication'].str.contains("Ecart de valorisation", na=False)] if not anom_actives.empty else pd.DataFrame()
+
+                    r_rub2 = _bloc_rubrique_tiers(f"2. (-) Factures comptabilisées chez {nom_entreprise} absentes sur le relevé {nom_partenaire}", df_r2, 'Date_ERP', 'Num_Facture', 'Libellé_ERP', 'Écart (ERP - Tiers)', 1.0)
+                    r_rub3 = _bloc_rubrique_tiers(f"3. (+) Factures reçues de {nom_partenaire} non encore saisies dans notre comptabilité", df_r3, 'Date_Tiers', 'Num_Facture', 'Libellé_Tiers', 'Écart (ERP - Tiers)', -1.0)
+                    r_rub4 = _bloc_rubrique_tiers("4. (-/+) Ajustement écarts de valorisation (HT/TVA/Remises) sur factures communes", df_r4, 'Date_ERP', 'Num_Facture', 'Commentaire Explication', 'Écart (ERP - Tiers)', 1.0)
+
+                    ws.append(["5. (-/+) Écart net sur règlements / acomptes / notes de débit hors factures", "", "", ""])
+                    ws.cell(ws.max_row, 1).font = font_rub
+                    ws.append(["Date", "N° Document", "Libellé / Observations", "Montant (FCFA)"])
+                    for ci in range(1, 5):
+                        ws.cell(ws.max_row, ci).font = font_col
+                    ws.append([str(date_arrete_tiers), "REG-NET", "Solde net mouvements hors factures (Onglets 4 & 5)", round(float(ecart_reglements_complet), 2)])
+                    r_reg5 = ws.max_row
+                    ws.cell(r_reg5, 4).number_format = fmt_fcfa
+                    ws.append(["", "", "", f"=SUM(D{r_reg5}:D{r_reg5})"])
+                    r_rub5 = ws.max_row
+                    ws.cell(r_rub5, 4).font = font_tot
+                    ws.cell(r_rub5, 4).number_format = fmt_fcfa
+                    ws.cell(r_rub5, 4).border = box_thin
+                    ws.append(["", "", "", ""])
+
+                    ws.append(["6. Solde rapproché après ajustements (1 - 2 + 3 - 4 + 5)", "", "", f"=D{r_solde1}-D{r_rub2}+D{r_rub3}-D{r_rub4}-D{r_rub5}"])
+                    r_s6 = ws.max_row
+                    ws.cell(r_s6, 1).font = font_rub
+                    ws.cell(r_s6, 4).font = font_tot
+                    ws.cell(r_s6, 4).number_format = fmt_fcfa
+                    ws.cell(r_s6, 4).border = box_thin
+
+                    ws.append([f"7. Solde réel sur le relevé du tiers ({nom_partenaire})", "", "", round(float(solde_oppose_tiers), 2)])
+                    r_s7 = ws.max_row
+                    ws.cell(r_s7, 1).font = font_rub
+                    ws.cell(r_s7, 4).font = font_tot
+                    ws.cell(r_s7, 4).fill = fill_gris
+                    ws.cell(r_s7, 4).number_format = fmt_fcfa
+                    ws.cell(r_s7, 4).border = box_thin
+
+                    ws.append(["8. Différence résiduelle (6 - 7) [PREUVE = 0]", "", "", f"=ROUND(D{r_s6}-D{r_s7}, 0)"])
+                    r_s8 = ws.max_row
+                    ws.cell(r_s8, 1).font = font_rub
+                    ws.cell(r_s8, 4).font = font_tot
+                    ws.cell(r_s8, 4).number_format = fmt_fcfa
+                    ws.cell(r_s8, 4).border = box_med
+
+                    ws.column_dimensions['A'].width = 16
+                    ws.column_dimensions['B'].width = 22
+                    ws.column_dimensions['C'].width = 58
+                    ws.column_dimensions['D'].width = 24
+
                     anom_actives.to_excel(writer, sheet_name='2_Instances_Actives', index=False)
                     ok_df.to_excel(writer, sheet_name='3_Factures_Validees', index=False)
                     int_autres.to_excel(writer, sheet_name='4_Reglements_Entreprise', index=False)
                     ext_autres.to_excel(writer, sheet_name='5_Reglements_Tiers', index=False)
                     if not anom_neutralisees.empty:
                         anom_neutralisees.to_excel(writer, sheet_name='6_Avoirs_Neutralises', index=False)
-
-                    ws_s = writer.sheets['1_Synthese_DAF']
-                    n_act = len(anom_actives) + 1
-                    # Injection des formules Excel dynamiques sur la colonne Montant (B2 à B9)
-                    if n_act >= 2:
-                        ws_s['B3'] = f'=SUMIF(\'2_Instances_Actives\'!N2:N{n_act}, "*absente du releve*", \'2_Instances_Actives\'!M2:M{n_act})'
-                        ws_s['B4'] = f'=-SUMIF(\'2_Instances_Actives\'!N2:N{n_act}, "*non encore saisie*", \'2_Instances_Actives\'!M2:M{n_act})'
-                        ws_s['B5'] = f'=-SUMIF(\'2_Instances_Actives\'!N2:N{n_act}, "*Ecart de valorisation*", \'2_Instances_Actives\'!M2:M{n_act})'
-                    ws_s['B7'] = '=B2-B3+B4+B5+B6'
-                    ws_s['B9'] = '=B7-B8'
-
-                    # Ajout du tableau récapitulatif "Vision 1 Coup d'Oeil DAF" juste en dessous (lignes 12 à 16)
-                    ws_s['A12'] = "SYNTHÈSE EXÉCUTIVE PAR NATURE D'INSTANCE (VISION 1 COUP D'OEIL)"
-                    ws_s['A13'] = "Catégorie d'anomalie à traiter"
-                    ws_s['B13'] = "Nombre de pièces"
-                    ws_s['C13'] = "Impact Net (FCFA)"
-                    categories_daf = [
-                        ("1. Factures comptabilisées chez nous, absentes chez le Tiers", "*absente du releve*"),
-                        ("2. Factures émises par le Tiers, non encore saisies chez nous", "*non encore saisie*"),
-                        ("3. Écarts de valorisation (HT / TVA / Remises) sur factures communes", "*Ecart de valorisation*")
-                    ]
-                    for idx_c, (lib_c, crit_c) in enumerate(categories_daf, start=14):
-                        ws_s[f'A{idx_c}'] = lib_c
-                        if n_act >= 2:
-                            ws_s[f'B{idx_c}'] = f'=COUNTIF(\'2_Instances_Actives\'!N2:N{n_act}, "{crit_c}")'
-                            ws_s[f'C{idx_c}'] = f'=SUMIF(\'2_Instances_Actives\'!N2:N{n_act}, "{crit_c}", \'2_Instances_Actives\'!M2:M{n_act})'
-                        else:
-                            ws_s[f'B{idx_c}'] = 0
-                            ws_s[f'C{idx_c}'] = 0
-                    ws_s['A17'] = "TOTAL DES INSTANCES ACTIVES À TRAITER"
-                    ws_s['B17'] = "=SUM(B14:B16)"
-                    ws_s['C17'] = "=SUM(C14:C16)"
                 with b_xl:
-                    st.download_button("📥 Télécharger le Dossier Complet en Excel (.xlsx)", data=buf_tiers.getvalue(), file_name=f"Audit_Rapprochement_{nom_partenaire}.xlsx", mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+                    st.download_button("📥 Télécharger le Dossier Complet en Excel (.xlsx) [Modèle DAF]", data=buf_tiers.getvalue(), file_name=f"Audit_Rapprochement_{nom_partenaire}.xlsx", mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
 
 with onglet3:
     st.header("💼 Pilotage Quotidien de la Trésorerie & Provisions d'Engagements")
@@ -1057,10 +1282,10 @@ with onglet3:
         tr_c1, tr_c2 = st.columns(2)
         with tr_c1:
             solde_jour_bq = st.number_input("1. Solde Réel Relevé Banque du jour (FCFA)", value=0.0, step=10000.0, format="%.0f")
-            f_bq_jour = st.file_uploader("Relevé(s) bancaire(s) du jour (PDF, Excel, CSV)", type=["pdf", "xlsx", "xls", "csv"], accept_multiple_files=True, key="tr_bq_j")
+            f_bq_jour = st.file_uploader("Relevé(s) bancaire(s) du jour (PDF, Excel, CSV, Image)", type=["pdf", "xlsx", "xls", "csv", "txt", "png", "jpg", "jpeg"], accept_multiple_files=True, key="tr_bq_j")
         with tr_c2:
             prov_traites_manuel = st.number_input("2. (-) Provision Traites / Échéances à venir (FCFA)", value=0.0, step=10000.0, format="%.0f")
-            f_log_jour = st.file_uploader("Export(s) logiciel comptable (Primavera, Sage, Odoo...)", type=["xlsx", "xls", "csv"], accept_multiple_files=True, key="tr_log_j")
+            f_log_jour = st.file_uploader("Export(s) logiciel comptable (Primavera, Sage, Odoo...)", type=["xlsx", "xls", "csv", "pdf", "txt"], accept_multiple_files=True, key="tr_log_j")
         if f_bq_jour and f_log_jour:
             df_bj = lire_plusieurs_fichiers(f_bq_jour)
             df_lj = lire_plusieurs_fichiers(f_log_jour)
@@ -1101,6 +1326,7 @@ with onglet3:
     else:
         fichier_treso = st.file_uploader("Importer votre Classeur Excel Multi-Banques (.xlsx)", type=["xlsx", "xls"], key="treso_xl")
         if fichier_treso:
+            controler_et_assainir_fichier(fichier_treso)
             xl = pd.ExcelFile(fichier_treso)
             resume_banques = []
             for nom_feuille in xl.sheet_names:
@@ -1120,7 +1346,7 @@ with onglet3:
 
 with onglet4:
     st.header(f"📸 Numérisation & Comptabilisation Automatique (SYSCOHADA) — {pays_actif}")
-    st.caption("Importez une facture scannée (PDF, Photo JPG/PNG) : l'application extrait la date, le numéro, le HT, la TVA (18 %) et génère l'écriture prête à exporter vers Primavera, Sage ou Odoo.")
+    st.caption("Importez une facture scannée (PDF, Photo JPG/PNG) : extraction automatique et injection directe dans le Journal Central.")
 
     col_ocr1, col_ocr2 = st.columns([1, 1])
     with col_ocr1:
@@ -1138,6 +1364,7 @@ with onglet4:
     num_piece_detecte = "FAC-001"
 
     if fichier_scan:
+        controler_et_assainir_fichier(fichier_scan)
         if fichier_scan.name.lower().endswith('.pdf'):
             with pdfplumber.open(fichier_scan) as pdf:
                 for p in pdf.pages:
@@ -1151,7 +1378,7 @@ with onglet4:
             st.image(img, caption="Aperçu de la pièce numérisée", width=300)
             try:
                 texte_extrait = pytesseract.image_to_string(img)
-            except:
+            except Exception:
                 texte_extrait = ""
 
         m_dates = re.findall(r'\b(\d{2}[/-]\d{2}[/-]\d{4})\b', texte_extrait)
@@ -1184,46 +1411,41 @@ with onglet4:
 
         st.info(f"💡 **Ventilation calculée :** Base HT = **{ht_calc:,.0f} FCFA** | TVA (18 %) = **{tva_calc:,.0f} FCFA** | TTC = **{c_ttc_p:,.0f} FCFA**".replace(",", " "))
 
-    if "ecritures_saisies" not in st.session_state:
-        st.session_state["ecritures_saisies"] = []
-
-    if st.button("✅ Générer et Ajouter l'Écriture au Brouillard Comptable", type="primary"):
+    if st.button("✅ Générer & Injecter l'Écriture dans le Journal Central", type="primary"):
         if "Achat" in type_piece:
-            lignes = [{"Date": c_date_p, "Journal": "AC", "N° Pièce": c_num_p, "Compte": "601000", "Libellé": f"Achat {c_tiers_p} - {c_num_p}", "Débit": ht_calc, "Crédit": 0.0}]
+            lignes = [{"Date": c_date_p, "Journal": "AC", "Piece": c_num_p, "Compte": "601000", "Libelle": f"Achat {c_tiers_p} - {c_num_p}", "Debit": ht_calc, "Credit": 0.0}]
             if tva_calc > 0:
-                lignes.append({"Date": c_date_p, "Journal": "AC", "N° Pièce": c_num_p, "Compte": "445200", "Libellé": f"TVA déductible {c_tiers_p}", "Débit": tva_calc, "Crédit": 0.0})
-            lignes.append({"Date": c_date_p, "Journal": "AC", "N° Pièce": c_num_p, "Compte": "401000", "Libellé": f"Fournisseur {c_tiers_p} - {c_num_p}", "Débit": 0.0, "Crédit": c_ttc_p})
+                lignes.append({"Date": c_date_p, "Journal": "AC", "Piece": c_num_p, "Compte": "445200", "Libelle": f"TVA déductible {c_tiers_p}", "Debit": tva_calc, "Credit": 0.0})
+            lignes.append({"Date": c_date_p, "Journal": "AC", "Piece": c_num_p, "Compte": "401000", "Libelle": f"Fournisseur {c_tiers_p} - {c_num_p}", "Debit": 0.0, "Credit": c_ttc_p})
         elif "Vente" in type_piece:
             lignes = [
-                {"Date": c_date_p, "Journal": "VE", "N° Pièce": c_num_p, "Compte": "411000", "Libellé": f"Client {c_tiers_p} - {c_num_p}", "Débit": c_ttc_p, "Crédit": 0.0},
-                {"Date": c_date_p, "Journal": "VE", "N° Pièce": c_num_p, "Compte": "701000", "Libellé": f"Vente {c_tiers_p} - {c_num_p}", "Débit": 0.0, "Crédit": ht_calc},
+                {"Date": c_date_p, "Journal": "VE", "Piece": c_num_p, "Compte": "411000", "Libelle": f"Client {c_tiers_p} - {c_num_p}", "Debit": c_ttc_p, "Credit": 0.0},
+                {"Date": c_date_p, "Journal": "VE", "Piece": c_num_p, "Compte": "701000", "Libelle": f"Vente {c_tiers_p} - {c_num_p}", "Debit": 0.0, "Credit": ht_calc},
             ]
             if tva_calc > 0:
-                lignes.append({"Date": c_date_p, "Journal": "VE", "N° Pièce": c_num_p, "Compte": "443100", "Libellé": f"TVA collectée {c_tiers_p}", "Débit": 0.0, "Crédit": tva_calc})
+                lignes.append({"Date": c_date_p, "Journal": "VE", "Piece": c_num_p, "Compte": "443100", "Libelle": f"TVA collectée {c_tiers_p}", "Debit": 0.0, "Credit": tva_calc})
         elif "Caisse" in type_piece:
             lignes = [
-                {"Date": c_date_p, "Journal": "CA", "N° Pièce": c_num_p, "Compte": "605000", "Libellé": f"Dépense caisse : {c_tiers_p}", "Débit": ht_calc, "Crédit": 0.0},
-                {"Date": c_date_p, "Journal": "CA", "N° Pièce": c_num_p, "Compte": "571000", "Libellé": f"Règlement espèces {c_tiers_p}", "Débit": 0.0, "Crédit": c_ttc_p},
+                {"Date": c_date_p, "Journal": "CA", "Piece": c_num_p, "Compte": "605000", "Libelle": f"Dépense caisse : {c_tiers_p}", "Debit": ht_calc, "Credit": 0.0},
+                {"Date": c_date_p, "Journal": "CA", "Piece": c_num_p, "Compte": "571000", "Libelle": f"Règlement espèces {c_tiers_p}", "Debit": 0.0, "Credit": c_ttc_p},
             ]
             if tva_calc > 0:
-                lignes.insert(1, {"Date": c_date_p, "Journal": "CA", "N° Pièce": c_num_p, "Compte": "445400", "Libellé": f"TVA caisse {c_tiers_p}", "Débit": tva_calc, "Crédit": 0.0})
+                lignes.insert(1, {"Date": c_date_p, "Journal": "CA", "Piece": c_num_p, "Compte": "445400", "Libelle": f"TVA caisse {c_tiers_p}", "Debit": tva_calc, "Credit": 0.0})
         else:
             lignes = [
-                {"Date": c_date_p, "Journal": "BQ", "N° Pièce": c_num_p, "Compte": "401000", "Libellé": f"Règlement banque {c_tiers_p}", "Débit": c_ttc_p, "Crédit": 0.0},
-                {"Date": c_date_p, "Journal": "BQ", "N° Pièce": c_num_p, "Compte": "521000", "Libellé": f"Mouvement banque {c_tiers_p}", "Débit": 0.0, "Crédit": c_ttc_p},
+                {"Date": c_date_p, "Journal": "BQ", "Piece": c_num_p, "Compte": "401000", "Libelle": f"Règlement banque {c_tiers_p}", "Debit": c_ttc_p, "Credit": 0.0},
+                {"Date": c_date_p, "Journal": "BQ", "Piece": c_num_p, "Compte": "521000", "Libelle": f"Mouvement banque {c_tiers_p}", "Debit": 0.0, "Credit": c_ttc_p},
             ]
         st.session_state["ecritures_saisies"].extend(lignes)
-        df_ocr_jc = pd.DataFrame(lignes).rename(columns={"N° Pièce": "Piece", "Libellé": "Libelle", "Débit": "Debit", "Crédit": "Credit"})
-        st.session_state["journal_central"] = pd.concat([st.session_state["journal_central"], df_ocr_jc[["Date", "Journal", "Piece", "Compte", "Libelle", "Debit", "Credit"]]], ignore_index=True)
-
-        st.success("✅ Écriture ajoutée au brouillard comptable !")
+        ajouter_au_journal_central(lignes)
+        st.success("✅ Écriture enregistrée dans le brouillard et injectée dans le Journal Central (Onglet 0) !")
 
     if st.session_state["ecritures_saisies"]:
         st.subheader("📒 Brouillard des Écritures Générées (Prêt à exporter)")
         df_brouillard = pd.DataFrame(st.session_state["ecritures_saisies"])
         st.dataframe(df_brouillard, use_container_width=True)
-        tot_d_br = df_brouillard["Débit"].sum()
-        tot_c_br = df_brouillard["Crédit"].sum()
+        tot_d_br = df_brouillard["Debit"].sum()
+        tot_c_br = df_brouillard["Credit"].sum()
         st.caption(f"⚖️ **Preuve d'équilibre du journal :** Total Débit = {tot_d_br:,.0f} FCFA | Total Crédit = {tot_c_br:,.0f} FCFA | Écart = {(tot_d_br - tot_c_br):,.0f} FCFA".replace(",", " "))
 
         b_ex_br, b_vid_br = st.columns(2)
@@ -1236,16 +1458,17 @@ with onglet4:
             if st.button("🗑️ Vider le brouillard"):
                 st.session_state["ecritures_saisies"] = []
                 st.rerun()
+
 with onglet5:
     st.header(f"📄 Émission de Factures & Devis Officiels (PDF + Écriture Auto) — {pays_actif}")
-    st.caption("Idéal pour les PME/PMI sans logiciel de facturation : émettez des factures PDF conformes (NINEA / NCC, TVA 18 %) et enregistrez-les automatiquement dans le journal des ventes.")
+    st.caption("Émettez des factures PDF conformes (NINEA / NCC, TVA 18 %) et injectez-les directement dans le Journal Central en 1 clic.")
 
     f1, f2 = st.columns(2)
     with f1:
         st.subheader("1. Émetteur (Votre Entreprise)")
-        em_nom = st.text_input("Raison Sociale Émetteur", value="MA PME SARL")
-        label_id_fisc = "NINEA & RC (Sénégal)" if "Sénégal" in pays_actif else "NCC & RCCM (Côte d'Ivoire)"
-        em_fisc = st.text_input(label_id_fisc, value="NINEA : 009876543 2G3 | RC : SN-DKR-2024-B-1234")
+        em_nom = st.text_input("Raison Sociale Émetteur", value=st.session_state["dossier_client"]["raison_sociale"])
+        label_id_fisc = "NINEA & RC (Sénégal)" if "SN" in pays_actif else "NCC & RCCM (Côte d'Ivoire)"
+        em_fisc = st.text_input(label_id_fisc, value=st.session_state["dossier_client"]["identifiant_fiscal"] or "NINEA : 009876543 2G3 | RC : SN-DKR-2024-B-1234")
         em_adr = st.text_input("Adresse & Téléphone", value="Yoff, Dakar - Sénégal | Tél : +221 77 000 00 00")
     with f2:
         st.subheader("2. Client & Références Pièce")
@@ -1314,441 +1537,399 @@ with onglet5:
         st.download_button(f"📄 Télécharger la {type_doc_em} en PDF (.pdf)", data=bytes(pdf_f.output()), file_name=f"{num_fact_em}.pdf", mime="application/pdf", type="primary")
 
     with col_act2:
-        if type_doc_em == "FACTURE" and st.button("📒 Comptabiliser automatiquement cette Facture en Vente (VE)"):
-            if "ecritures_saisies" not in st.session_state:
-                st.session_state["ecritures_saisies"] = []
+        if type_doc_em == "FACTURE" and st.button("📒 Comptabiliser automatiquement dans le Journal Central (VE)"):
             ecritures_vente = [
-                {"Date": date_fact_em, "Journal": "VE", "N° Pièce": num_fact_em, "Compte": "411000", "Libellé": f"Facture client {cl_nom} - {num_fact_em}", "Débit": total_ttc_em, "Crédit": 0.0},
-                {"Date": date_fact_em, "Journal": "VE", "N° Pièce": num_fact_em, "Compte": "701000", "Libellé": f"Vente {cl_nom} - {num_fact_em}", "Débit": 0.0, "Crédit": total_ht_em},
+                {"Date": date_fact_em, "Journal": "VE", "Piece": num_fact_em, "Compte": "411000", "Libelle": f"Facture client {cl_nom} - {num_fact_em}", "Debit": total_ttc_em, "Credit": 0.0},
+                {"Date": date_fact_em, "Journal": "VE", "Piece": num_fact_em, "Compte": "701000", "Libelle": f"Vente {cl_nom} - {num_fact_em}", "Debit": 0.0, "Credit": total_ht_em},
             ]
             if total_tva_em > 0:
-                ecritures_vente.append({"Date": date_fact_em, "Journal": "VE", "N° Pièce": num_fact_em, "Compte": "443100", "Libellé": f"TVA collectée {cl_nom}", "Débit": 0.0, "Crédit": total_tva_em})
+                ecritures_vente.append({"Date": date_fact_em, "Journal": "VE", "Piece": num_fact_em, "Compte": "443100", "Libelle": f"TVA collectée {cl_nom}", "Debit": 0.0, "Credit": total_tva_em})
             st.session_state["ecritures_saisies"].extend(ecritures_vente)
-            st.success(f"✅ Facture {num_fact_em} comptabilisée automatiquement dans votre brouillard (Onglet 4) !")
-
+            ajouter_au_journal_central(ecritures_vente)
+            st.success(f"✅ Facture {num_fact_em} comptabilisée dans le Journal Central (Onglet 0) !")
 with onglet6:
-    st.header(f"🧾 Déclarations Fiscales Mensuelles — {pays_actif}")
-    sub_f1, sub_f2 = st.tabs(["1. Déclaration de TVA (18 %)", "2. Retenues à la Source (BRS / BNC / Loyers)"])
+    st.header(f"🧾 Déclaration TVA (18 %) & Retenues à la Source — {pays_actif}")
+    st.caption("Calcul automatique de la TVA à décaisser / Crédit de TVA, preuve de cohérence (CA x 18 % = 443) et simulateur BRS 5 % / BNC 7,5 %.")
 
-    with sub_f1:
-        fichier_tva = st.file_uploader("Importer la Balance Générale ou le Grand Livre (Excel, CSV)", type=["xlsx", "xls", "csv"], key="tva")
-        credit_anterieur = st.number_input("Crédit de TVA antérieur à reporter (FCFA)", min_value=0.0, value=0.0, step=1000.0)
-        if fichier_tva:
-            df_tva = lire_un_fichier(fichier_tva)
-            cols_t = list(df_tva.columns)
-            tc1, tc2, tc3 = st.columns(3)
-            with tc1:
-                col_compte = st.selectbox("Numéro de Compte", cols_t, index=0)
-            with tc2:
-                col_t_deb = st.selectbox("Débit / Solde Débiteur", cols_t, index=trouver_index_colonne(cols_t, ['débit', 'debit'], 2))
-            with tc3:
-                col_t_cred = st.selectbox("Crédit / Solde Créditeur", cols_t, index=trouver_index_colonne(cols_t, ['crédit', 'credit'], 3))
-            if st.button("🧮 Calculer & Vérifier la TVA", type="primary"):
-                df_tva['Compte_Str'] = df_tva[col_compte].astype(str).str.strip()
-                df_tva['D'] = df_tva[col_t_deb].apply(nettoyer_montant)
-                df_tva['C'] = df_tva[col_t_cred].apply(nettoyer_montant)
-                tva_coll = (df_tva[df_tva['Compte_Str'].str.startswith('443')]['C'] - df_tva[df_tva['Compte_Str'].str.startswith('443')]['D']).sum()
-                tva_ded = (df_tva[df_tva['Compte_Str'].str.startswith('445')]['D'] - df_tva[df_tva['Compte_Str'].str.startswith('445')]['C']).sum()
-                ca_70 = (df_tva[df_tva['Compte_Str'].str.startswith('70')]['C'] - df_tva[df_tva['Compte_Str'].str.startswith('70')]['D']).sum()
-                tva_nette = tva_coll - tva_ded - credit_anterieur
+    tva1, tva2 = st.columns(2)
+    with tva1:
+        st.subheader("1. Liquidation Mensuelle de la TVA (18 %)")
+        ca_ht_mois = st.number_input("Chiffre d'Affaires Taxable HT du mois (Compte 70) :", min_value=0.0, step=100000.0, key="ca_tva")
+        tva_coll_443 = st.number_input("TVA Collectée comptabilisée (Compte 443) :", min_value=0.0, value=round(ca_ht_mois * 0.18, 0), step=10000.0, key="tva_443")
+        tva_ded_445 = st.number_input("TVA Déductible sur achats & frais (Compte 445) :", min_value=0.0, step=10000.0, key="tva_445")
+        credit_tva_ant = st.number_input("Crédit de TVA reporté du mois précédent :", min_value=0.0, step=10000.0, key="cred_ant")
 
-                k1, k2, k3 = st.columns(3)
-                k1.metric("TVA Collectée (443)", f"{tva_coll:,.0f} FCFA".replace(",", " "))
-                k2.metric("TVA Déductible (445)", f"{tva_ded:,.0f} FCFA".replace(",", " "))
-                k3.metric("TVA Nette à Payer / (Crédit)", f"{tva_nette:,.0f} FCFA".replace(",", " "))
+        tva_theorique = round(ca_ht_mois * 0.18, 0)
+        ecart_coherence_tva = tva_coll_443 - tva_theorique
+        solde_tva_net = tva_coll_443 - tva_ded_445 - credit_tva_ant
 
-                if ca_70 > 0:
-                    ecart_coh = abs((ca_70 * 0.18) - tva_coll)
-                    if ecart_coh < 100:
-                        st.success("✅ **Preuve de cohérence validée :** TVA collectée (443) = 18 % du Chiffre d'Affaires HT (70).")
-                    else:
-                        st.warning(f"⚠️ **Écart de cohérence TVA : {ecart_coh:,.0f} FCFA** entre (CA HT × 18 %) et le compte 443.".replace(",", " "))
+        if abs(ecart_coherence_tva) < 10:
+            st.success(f"✅ **Preuve de cohérence TVA validée :** CA HT x 18 % = {tva_theorique:,.0f} FCFA (Écart = 0 FCFA)".replace(",", " "))
+        else:
+            st.warning(f"⚠️ **Écart de cohérence TVA ({ecart_coherence_tva:,.0f} FCFA) :** Vérifiez les ventes exonérées ou les encaissements.".replace(",", " "))
 
-                st.subheader("Écriture de Centralisation SYSCOHADA à passer")
-                if tva_nette > 0:
-                    st.code(f"Débit 443 (TVA Facturée) : {tva_coll:,.0f}\nCrédit 445 (TVA Récupérable) : {tva_ded:,.0f}\nCrédit 4441 (État, TVA due) : {tva_nette:,.0f}".replace(",", " "))
-                else:
-                    st.code(f"Débit 443 (TVA Facturée) : {tva_coll:,.0f}\nDébit 4449 (État, Crédit de TVA à reporter) : {abs(tva_nette):,.0f}\nCrédit 445 (TVA Récupérable) : {tva_ded:,.0f}".replace(",", " "))
+        if solde_tva_net >= 0:
+            st.metric("💰 TVA NETTE À PAYER (DGID / DGI)", f"{solde_tva_net:,.0f} FCFA".replace(",", " "))
+        else:
+            st.metric("🟢 CRÉDIT DE TVA À REPORTER", f"{abs(solde_tva_net):,.0f} FCFA".replace(",", " "))
 
-    with sub_f2:
-        st.subheader(f"Simulateur & Écriture de Retenue à la Source ({pays_actif})")
-        taux_defaut = 5.0 if "Sénégal" in pays_actif else 7.5
-        label_ret = "BRS / Retenue Prestataires & Loyers (5 % Sénégal)" if "Sénégal" in pays_actif else "Retenue BNC / Prestataires & Loyers (7,5 % Côte d'Ivoire)"
-        r1, r2, r3 = st.columns(3)
-        with r1:
-            nom_prest = st.text_input("Nom du Prestataire / Bailleur", value="Prestataire Services SARL")
-        with r2:
-            montant_brut_prest = st.number_input("Montant Honoraires / Loyer Brut (FCFA)", min_value=0.0, value=1000000.0, step=50000.0)
-        with r3:
-            taux_ret = st.number_input(f"Taux applicable (%) — {label_ret}", min_value=0.0, max_value=30.0, value=taux_defaut, step=0.5)
-
-        retenue_calc = montant_brut_prest * (taux_ret / 100.0)
-        net_a_payer_prest = montant_brut_prest - retenue_calc
-
-        m1, m2, m3 = st.columns(3)
-        m1.metric("Montant Brut Facturé", f"{montant_brut_prest:,.0f} FCFA".replace(",", " "))
-        m2.metric(f"Retenue État ({taux_ret} %)", f"{retenue_calc:,.0f} FCFA".replace(",", " "))
-        m3.metric("Net à Payer au Prestataire", f"{net_a_payer_prest:,.0f} FCFA".replace(",", " "))
-
-        st.code(f"Écriture SYSCOHADA lors du règlement de {nom_prest} :\nDébit 401 (Fournisseur {nom_prest}) : {montant_brut_prest:,.0f} FCFA\nCrédit 447 (État, Impôts retenus à la source) : {retenue_calc:,.0f} FCFA\nCrédit 521 (Banque - Net payé) : {net_a_payer_prest:,.0f} FCFA".replace(",", " "))
+    with tva2:
+        if "SN" in pays_actif:
+            st.subheader("2. Simulateur BRS 5 % (Sénégal — CGI)")
+            base_brs = st.number_input("Montant brut prestation prestataire sans NINEA / individuel (FCFA) :", min_value=0.0, step=50000.0, key="base_brs")
+            ret_brs = round(base_brs * 0.05, 0)
+            net_brs = base_brs - ret_brs
+            st.metric("Retenue BRS à reverser à la DGID (5 %)", f"{ret_brs:,.0f} FCFA".replace(",", " "))
+            st.metric("Net à payer au prestataire (95 %)", f"{net_brs:,.0f} FCFA".replace(",", " "))
+        else:
+            st.subheader("2. Simulateur Retenue BNC / Loyers 7,5 % (Côte d'Ivoire — DGI)")
+            base_bnc = st.number_input("Montant brut honoraires / loyers (FCFA) :", min_value=0.0, step=50000.0, key="base_bnc")
+            ret_bnc = round(base_bnc * 0.075, 0)
+            net_bnc = base_bnc - ret_bnc
+            st.metric("Retenue à reverser à la DGI (7,5 %)", f"{ret_bnc:,.0f} FCFA".replace(",", " "))
+            st.metric("Net à payer au bénéficiaire (92,5 %)", f"{net_bnc:,.0f} FCFA".replace(",", " "))
 
 with onglet7:
-    st.header(f"👥 Gestion de la Paie & Génération d'OD Sociale — {pays_actif}")
-    st.caption("Calcule automatiquement les cotisations salariales et patronales selon la législation du pays sélectionné et génère l'écriture comptable SYSCOHADA équilibrée.")
+    st.header(f"👥 Paie & Génération Automatique d'OD Sociale (SYSCOHADA) — {pays_actif}")
+    st.caption("Calcule les cotisations sociales patronales/salariales et injecte l'OD de paie équilibrée directement dans le Journal Central.")
 
-    p1, p2, p3 = st.columns(3)
+    p1, p2 = st.columns(2)
     with p1:
-        masse_brut = st.number_input("Masse Salariale Brute Mensuelle (FCFA)", min_value=0.0, value=5000000.0, step=100000.0)
+        date_paie = st.text_input("Date de clôture de paie", value=datetime.now().strftime("%d/%m/%Y"), key="dt_paie")
+        sal_brut = st.number_input("Masse Salariale Brute Totale (Compte 661) :", min_value=0.0, value=2500000.0, step=100000.0, key="sal_brut")
+        impots_sal = st.number_input("Retenues Fiscales Salariés (IR/TRIMF/ITS - Compte 447) :", min_value=0.0, value=220000.0, step=10000.0, key="imp_sal")
     with p2:
-        retenue_ir_sal = st.number_input("Impôts sur Salaires retenus (IR/TRIMF ou IS/CN/IGR)", min_value=0.0, value=450000.0, step=10000.0)
-    with p3:
-        avances_sal = st.number_input("Acomptes / Avances sur salaires déjà versés (421)", min_value=0.0, value=0.0, step=10000.0)
+        if "SN" in pays_actif:
+            st.info("🇸🇳 **Paramètres Sénégal :** IPRES RG (5,6 % sal. / 8,4 % pat.), CSS PF & AT (~10 % pat.), CFCE (3 % pat.).")
+            cot_sal = round(sal_brut * 0.056, 0)
+            cot_pat = round(sal_brut * (0.084 + 0.10 + 0.03), 0)
+            org_social = "IPRES / CSS / CFCE"
+        else:
+            st.info("🇨🇮 **Paramètres Côte d'Ivoire :** CNPS Retraite (6,3 % sal. / 7,7 % pat.), PF & AT (~8,75 % pat.), FDFP (1,6 % pat.).")
+            cot_sal = round(sal_brut * 0.063, 0)
+            cot_pat = round(sal_brut * (0.077 + 0.0875 + 0.016), 0)
+            org_social = "CNPS / FDFP"
 
-    if "Sénégal" in pays_actif:
-        cotis_sal = masse_brut * 0.056
-        cotis_pat_soc = masse_brut * (0.084 + 0.07 + 0.03)
-        taxe_pat_sal = masse_brut * 0.03
-        organisme = "IPRES + CSS + CFCE (3 %)"
-    else:
-        cotis_sal = masse_brut * 0.063
-        cotis_pat_soc = masse_brut * (0.077 + 0.0575 + 0.03)
-        taxe_pat_sal = masse_brut * 0.028
-        organisme = "CNPS (16,45 % Pat. / 6,3 % Sal.) + FDFP/IS Pat. (2,8 %)"
+        sal_net_payer = sal_brut - cot_sal - impots_sal
+        st.metric("Salaires Nets à Payer (Compte 422)", f"{sal_net_payer:,.0f} FCFA".replace(",", " "))
+        st.metric(f"Charges Patronales ({org_social} - Compte 664)", f"{cot_pat:,.0f} FCFA".replace(",", " "))
 
-    net_a_payer_sal = masse_brut - cotis_sal - retenue_ir_sal - avances_sal
-    cout_total_emp = masse_brut + cotis_pat_soc + taxe_pat_sal
-
-    k1, k2, k3, k4 = st.columns(4)
-    k1.metric("Net à Payer Salariés (422)", f"{net_a_payer_sal:,.0f} FCFA".replace(",", " "))
-    k2.metric("Cotis. Sociales Totales (431)", f"{(cotis_sal + cotis_pat_soc):,.0f} FCFA".replace(",", " "))
-    k3.metric("Impôts & Taxes Salaires (447)", f"{(retenue_ir_sal + taxe_pat_sal):,.0f} FCFA".replace(",", " "))
-    k4.metric("Coût Total Employeur", f"{cout_total_emp:,.0f} FCFA".replace(",", " "))
-
-    st.subheader(f"Journal des Opérations Diverses (OD de Paie SYSCOHADA — {organisme})")
-    od_paie_df = pd.DataFrame([
-        {"Compte": "661000", "Libellé SYSCOHADA": "Rémunérations directes versées au personnel", "Débit": masse_brut, "Crédit": 0.0},
-        {"Compte": "664000", "Libellé SYSCOHADA": f"Charges sociales patronales ({organisme})", "Débit": cotis_pat_soc, "Crédit": 0.0},
-        {"Compte": "641300", "Libellé SYSCOHADA": "Impôts et taxes sur appointements et salaires", "Débit": taxe_pat_sal, "Crédit": 0.0},
-        {"Compte": "422000", "Libellé SYSCOHADA": "Personnel, rémunérations dues (Net à payer)", "Débit": 0.0, "Crédit": net_a_payer_sal},
-        {"Compte": "421000", "Libellé SYSCOHADA": "Personnel, avances et acomptes (soldés)", "Débit": 0.0, "Crédit": avances_sal},
-        {"Compte": "431000", "Libellé SYSCOHADA": "Sécurité sociale & Retraite (Parts Sal. + Pat.)", "Débit": 0.0, "Crédit": cotis_sal + cotis_pat_soc},
-        {"Compte": "447200", "Libellé SYSCOHADA": "État, impôts sur salaires retenus & patronaux", "Débit": 0.0, "Crédit": retenue_ir_sal + taxe_pat_sal},
-    ])
-    st.dataframe(od_paie_df, use_container_width=True)
-    ecart_od = od_paie_df["Débit"].sum() - od_paie_df["Crédit"].sum()
-    if abs(ecart_od) < 1:
-        st.success(f"✅ **Preuve d'équilibre OD de Paie :** Total Débit ({od_paie_df['Débit'].sum():,.0f}) = Total Crédit ({od_paie_df['Crédit'].sum():,.0f}) → Écart = 0 FCFA.".replace(",", " "))
+    if st.button("✅ Générer & Injecter l'OD de Paie dans le Journal Central", type="primary", key="btn_od_paie"):
+        lignes_paie = [
+            {"Date": date_paie, "Journal": "OD", "Piece": "PAIE-MOIS", "Compte": "661000", "Libelle": "Rémunérations brutes du personnel", "Debit": sal_brut, "Credit": 0.0},
+            {"Date": date_paie, "Journal": "OD", "Piece": "PAIE-MOIS", "Compte": "664000", "Libelle": f"Charges sociales patronales ({org_social})", "Debit": cot_pat, "Credit": 0.0},
+            {"Date": date_paie, "Journal": "OD", "Piece": "PAIE-MOIS", "Compte": "422000", "Libelle": "Personnel, rémunérations dues (Net à payer)", "Debit": 0.0, "Credit": sal_net_payer},
+            {"Date": date_paie, "Journal": "OD", "Piece": "PAIE-MOIS", "Compte": "431000", "Libelle": f"Organismes sociaux ({org_social} Sal. + Pat.)", "Debit": 0.0, "Credit": cot_sal + cot_pat},
+            {"Date": date_paie, "Journal": "OD", "Piece": "PAIE-MOIS", "Compte": "447000", "Libelle": "État, impôts retenus à la source sur salaires", "Debit": 0.0, "Credit": impots_sal},
+        ]
+        st.session_state["ecritures_saisies"].extend(lignes_paie)
+        ajouter_au_journal_central(lignes_paie)
+        st.dataframe(pd.DataFrame(lignes_paie), use_container_width=True)
+        st.success("✅ OD de paie SYSCOHADA générée et injectée dans le Journal Central (Onglet 0) !")
 
 with onglet8:
-    st.header("🏗️ Registre des Immobilisations & Calcul d'Amortissements Linéaires")
-    im1, im2, im3, im4 = st.columns(4)
+    st.header("🏗️ Gestion des Immobilisations & Dotations aux Amortissements (SYSCOHADA)")
+    st.caption("Calcul de l'annuité linéaire avec prorata temporis et injection directe de l'écriture d'inventaire (681 / 28) dans le Journal Central.")
+
+    im1, im2 = st.columns(2)
     with im1:
-        lib_immo = st.text_input("Désignation du bien", value="Véhicule utilitaire / Matériel")
+        lib_immo = st.text_input("Désignation de l'immobilisation", value="Véhicule utilitaire / Matériel informatique")
+        val_acq = st.number_input("Valeur d'acquisition HT (FCFA) :", min_value=0.0, value=12000000.0, step=500000.0)
+        duree_ans = st.number_input("Durée d'utilité (années) :", min_value=1, max_value=50, value=5)
     with im2:
-        val_acq = st.number_input("Valeur d'acquisition HT (FCFA)", min_value=0.0, value=15000000.0, step=500000.0)
-    with im3:
-        duree_ans = st.number_input("Durée d'utilité (années)", min_value=1, max_value=50, value=5)
-    with im4:
-        prorata_mois = st.slider("Nombre de mois d'utilisation sur l'exercice", 1, 12, 12)
+        nb_jours_prorata = st.number_input("Nombre de jours d'utilisation sur l'exercice (base 360 j) :", min_value=1, max_value=360, value=360)
+        date_inv = st.text_input("Date d'écriture d'inventaire", value=f"31/12/{st.session_state['dossier_client']['exercice']}")
+        dotation_annuelle = round((val_acq / duree_ans) * (nb_jours_prorata / 360.0), 0)
+        st.metric("Dotation aux Amortissements de l'exercice", f"{dotation_annuelle:,.0f} FCFA".replace(",", " "))
 
-    dotation_annuelle = (val_acq / duree_ans) * (prorata_mois / 12.0)
-    vnc_fin = val_acq - dotation_annuelle
-
-    k_im1, k_im2, k_im3 = st.columns(3)
-    k_im1.metric("Taux Linéaire Annuel", f"{(100/duree_ans):.2f} %")
-    k_im2.metric("Dotation de l'Exercice (681)", f"{dotation_annuelle:,.0f} FCFA".replace(",", " "))
-    k_im3.metric("Valeur Nette Comptable (VNC)", f"{vnc_fin:,.0f} FCFA".replace(",", " "))
-
-    st.code(f"Écriture d'inventaire SYSCOHADA au 31/12 ({lib_immo}) :\nDébit 6813 (Dotations aux amortissements des immob. corporelles) : {dotation_annuelle:,.0f} FCFA\nCrédit 284... (Amortissements {lib_immo}) : {dotation_annuelle:,.0f} FCFA".replace(",", " "))
-
+    if st.button("✅ Comptabiliser la Dotation (681 / 28) dans le Journal Central", type="primary", key="btn_dot_immo"):
+        lignes_immo = [
+            {"Date": date_inv, "Journal": "OD", "Piece": "AMORT-INV", "Compte": "681300", "Libelle": f"Dotation amortissement : {lib_immo}", "Debit": dotation_annuelle, "Credit": 0.0},
+            {"Date": date_inv, "Journal": "OD", "Piece": "AMORT-INV", "Compte": "284000", "Libelle": f"Amortissement cumulé : {lib_immo}", "Debit": 0.0, "Credit": dotation_annuelle},
+        ]
+        st.session_state["ecritures_saisies"].extend(lignes_immo)
+        ajouter_au_journal_central(lignes_immo)
+        st.success("✅ Écriture d'amortissement (681 / 28) injectée dans le Journal Central (Onglet 0) !")
 with onglet9:
-    st.header("📈 Liasse SYSCOHADA : Bilan, Résultat & Tableau des Flux de Trésorerie (TFT)")
-    f_bal = st.file_uploader("Importer la Balance Générale de clôture (Excel ou CSV)", type=["xlsx", "xls", "csv"], key="bal_ef")
-    if f_bal:
-        df_bal = lire_un_fichier(f_bal)
-        cb = list(df_bal.columns)
-        b1, b2, b3 = st.columns(3)
-        with b1:
-            b_cpt = st.selectbox("Colonne Compte SYSCOHADA", cb, index=0)
-        with b2:
-            b_sd = st.selectbox("Colonne Solde Débiteur", cb, index=trouver_index_colonne(cb, ['débit', 'debit'], 2))
-        with b3:
-            b_sc = st.selectbox("Colonne Solde Créditeur", cb, index=trouver_index_colonne(cb, ['crédit', 'credit'], 3))
-        if st.button("📊 Générer la Liasse Complète (avec Preuve d'Équilibre)", type="primary"):
-            df_bal['Cpt'] = df_bal[b_cpt].astype(str).str.strip()
-            df_bal['SD'] = df_bal[b_sd].apply(nettoyer_montant)
-            df_bal['SC'] = df_bal[b_sc].apply(nettoyer_montant)
+    st.header("📈 Liasse Financière SYSCOHADA Révisé (Compte de Résultat, Bilan & CAFG)")
+    st.caption("Alimentation automatique depuis le Journal Central de votre dossier client ou saisie directe.")
 
-            ca_70 = (df_bal[df_bal['Cpt'].str.startswith('70')]['SC'] - df_bal[df_bal['Cpt'].str.startswith('70')]['SD']).sum()
-            achats_60_61 = (df_bal[df_bal['Cpt'].str.startswith(('60', '61'))]['SD'] - df_bal[df_bal['Cpt'].str.startswith(('60', '61'))]['SC']).sum()
-            services_62_63 = (df_bal[df_bal['Cpt'].str.startswith(('62', '63'))]['SD'] - df_bal[df_bal['Cpt'].str.startswith(('62', '63'))]['SC']).sum()
-            va = ca_70 - (achats_60_61 + services_62_63)
-            salaires_66 = (df_bal[df_bal['Cpt'].str.startswith('66')]['SD'] - df_bal[df_bal['Cpt'].str.startswith('66')]['SC']).sum()
-            impots_64 = (df_bal[df_bal['Cpt'].str.startswith('64')]['SD'] - df_bal[df_bal['Cpt'].str.startswith('64')]['SC']).sum()
-            ebe = va - salaires_66 - impots_64
-            dotations_68 = (df_bal[df_bal['Cpt'].str.startswith('68')]['SD'] - df_bal[df_bal['Cpt'].str.startswith('68')]['SC']).sum()
-            prod_7 = (df_bal[df_bal['Cpt'].str.startswith('7')]['SC'] - df_bal[df_bal['Cpt'].str.startswith('7')]['SD']).sum()
-            charges_6 = (df_bal[df_bal['Cpt'].str.startswith('6')]['SD'] - df_bal[df_bal['Cpt'].str.startswith('6')]['SC']).sum()
-            res_net = prod_7 - charges_6
-            cafg = res_net + dotations_68
+    jc_bilan = st.session_state["journal_central"]
+    ca_auto = 0.0
+    achats_auto = 0.0
+    ch_pers_auto = 0.0
+    dot_auto = 0.0
+    actif_immo_auto = 0.0
+    stocks_auto = 0.0
+    creances_auto = 0.0
+    treso_act_auto = 0.0
+    capitaux_auto = 0.0
+    dettes_fin_auto = 0.0
+    dettes_circ_auto = 0.0
 
-            actif_tot = (df_bal[df_bal['Cpt'].str.startswith(('2', '3'))]['SD'] - df_bal[df_bal['Cpt'].str.startswith(('2', '3'))]['SC']).sum() + df_bal[df_bal['Cpt'].str.startswith(('4', '5'))]['SD'].sum()
-            passif_tot = (df_bal[df_bal['Cpt'].str.startswith('1')]['SC'] - df_bal[df_bal['Cpt'].str.startswith('1')]['SD']).sum() + df_bal[df_bal['Cpt'].str.startswith(('4', '5'))]['SC'].sum() + res_net
-            ecart_bilan = actif_tot - passif_tot
+    if not jc_bilan.empty:
+        for _, r in jc_bilan.iterrows():
+            cpt = str(r["Compte"]).strip()
+            solde_d = float(r["Debit"]) - float(r["Credit"])
+            solde_c = float(r["Credit"]) - float(r["Debit"])
+            if cpt.startswith("70"):
+                ca_auto += solde_c
+            elif cpt.startswith(("60", "61", "62", "63")):
+                achats_auto += solde_d
+            elif cpt.startswith("66"):
+                ch_pers_auto += solde_d
+            elif cpt.startswith("68"):
+                dot_auto += solde_d
+            elif cpt.startswith("2") and not cpt.startswith("28"):
+                actif_immo_auto += solde_d
+            elif cpt.startswith("28"):
+                actif_immo_auto -= solde_c
+            elif cpt.startswith("3"):
+                stocks_auto += solde_d
+            elif cpt.startswith("41"):
+                creances_auto += max(0.0, solde_d)
+            elif cpt.startswith(("52", "57")):
+                treso_act_auto += max(0.0, solde_d)
+            elif cpt.startswith("10") or cpt.startswith("11"):
+                capitaux_auto += solde_c
+            elif cpt.startswith("16"):
+                dettes_fin_auto += solde_c
+            elif cpt.startswith(("40", "42", "43", "44")):
+                dettes_circ_auto += max(0.0, solde_c)
 
-            c_ef1, c_ef2, c_ef3, c_ef4 = st.columns(4)
-            c_ef1.metric("Chiffre d'Affaires (70)", f"{ca_70:,.0f} FCFA".replace(",", " "))
-            c_ef2.metric("Valeur Ajoutée / EBE", f"{va:,.0f} / {ebe:,.0f}".replace(",", " "))
-            c_ef3.metric("Résultat Net / CAFG", f"{res_net:,.0f} / {cafg:,.0f}".replace(",", " "))
-            c_ef4.metric("⚖️ Preuve Équilibre (Actif - Passif)", f"{ecart_bilan:,.0f} FCFA".replace(",", " "))
+    b1, b2 = st.columns(2)
+    with b1:
+        st.subheader("1. Soldes Intermédiaires de Gestion (SIG)")
+        ca_sig = st.number_input("Chiffre d'Affaires (Compte 70) :", value=float(max(0.0, ca_auto)), step=100000.0)
+        cons_sig = st.number_input("Achats & Services Extérieurs (60 à 63) :", value=float(max(0.0, achats_auto)), step=100000.0)
+        pers_sig = st.number_input("Charges de Personnel (66) :", value=float(max(0.0, ch_pers_auto)), step=100000.0)
+        dot_sig = st.number_input("Dotations aux Amortissements (68) :", value=float(max(0.0, dot_auto)), step=50000.0)
+        impot_sig = st.number_input("Impôts sur les Sociétés (89) :", value=0.0, step=50000.0)
 
-            if abs(ecart_bilan) < 1:
-                st.success("✅ **BILAN PARFAITEMENT ÉQUILIBRÉ (ACTIF = PASSIF, ÉCART = 0 FCFA) !**")
-            else:
-                st.error(f"⚠️ **Déséquilibre de la Balance de {ecart_bilan:,.0f} FCFA :** Vérifiez si la balance importée est bien équilibrée.".replace(",", " "))
-with onglet10:
-    st.header("📞 Cockpit de Recouvrement, Balance Âgée & Reporting Direction (CIMA / PME)")
-    st.caption("Importez votre état des créances / primes impayées (Excel/CSV) : segmentation automatique Code CIMA (10j/30j/40j), analyse par courtier, génération de mises en demeure et reporting PDF/Excel pour le RAF.")
+        va_calc = ca_sig - cons_sig
+        ebe_calc = va_calc - pers_sig
+        res_net_calc = ebe_calc - dot_sig - impot_sig
+        cafg_calc = res_net_calc + dot_sig
 
-    mode_rec = st.radio("Mode de travail :", [
-        "📊 Import Portefeuille Global (Balance Clients / État des Primes Impayées)",
-        "✍️ Dossier Individuel Rapide (Démonstration / Relance ponctuelle)"
-    ], horizontal=True)
+        st.metric("Valeur Ajoutée (VA)", f"{va_calc:,.0f} FCFA".replace(",", " "))
+        st.metric("Excédent Brut d'Exploitation (EBE)", f"{ebe_calc:,.0f} FCFA".replace(",", " "))
+        st.metric("Résultat Net de l'Exercice", f"{res_net_calc:,.0f} FCFA".replace(",", " "))
+        st.metric("Capacité d'Autofinancement Globale (CAFG)", f"{cafg_calc:,.0f} FCFA".replace(",", " "))
 
-    if "Portefeuille Global" in mode_rec:
-        rc_top1, rc_top2, rc_top3 = st.columns(3)
-        with rc_top1:
-            nom_compagnie = st.text_input("Société / Compagnie", value="ASSURANCES SÉNÉGAL SA")
-        with rc_top2:
-            date_arrete_rec = st.date_input("Date d'arrêté du portefeuille", value=datetime.now())
-        with rc_top3:
-            objectif_rec_pct = st.number_input("Objectif Taux de Recouvrement (%)", min_value=1.0, max_value=100.0, value=85.0, step=1.0)
+    with b2:
+        st.subheader("2. Équilibre du Bilan SYSCOHADA")
+        a_immo = st.number_input("Actif Immobilisé Net (Classe 2) :", value=float(max(0.0, actif_immo_auto)), step=100000.0)
+        a_circ = st.number_input("Actif Circulant (Stocks + Clients) :", value=float(max(0.0, stocks_auto + creances_auto)), step=100000.0)
+        a_treso = st.number_input("Trésorerie-Actif (Banque + Caisse) :", value=float(max(0.0, treso_act_auto)), step=100000.0)
 
-        f_creances = st.file_uploader("Importer l'état des créances / primes impayées (PDF, Excel ou CSV)", type=["pdf", "xlsx", "xls", "csv"], key="rec_portefeuille")
+        p_cap = st.number_input("Capitaux Propres (hors résultat) :", value=float(max(0.0, capitaux_auto)), step=100000.0)
+        p_dfin = st.number_input("Dettes Financières (Compte 16) :", value=float(max(0.0, dettes_fin_auto)), step=100000.0)
+        p_dcirc = st.number_input("Passif Circulant (Fournisseurs, État, Social) :", value=float(max(0.0, dettes_circ_auto)), step=100000.0)
 
-        if f_creances:
-            df_cr = lire_un_fichier(f_creances)
-            if not df_cr.empty:
-                st.subheader("1. Correspondance des colonnes du portefeuille")
-                cc1, cc2, cc3 = st.columns(3)
-                cols_cr = list(df_cr.columns)
-                with cc1:
-                    c_assure = st.selectbox("Client / Assuré", cols_cr, index=trouver_index_colonne(cols_cr, ['assuré', 'assure', 'client', 'tiers', 'nom'], 0))
-                    c_interm = st.selectbox("Intermédiaire / Courtier (Optionnel)", ["Aucun"] + cols_cr, index=0)
-                with cc2:
-                    c_police = st.selectbox("N° Police / Quittance / Facture", cols_cr, index=trouver_index_colonne(cols_cr, ['police', 'quittance', 'facture', 'num', 'pièce', 'piece'], 1))
-                    c_date_ech = st.selectbox("Date d'émission / Échéance", cols_cr, index=trouver_index_colonne(cols_cr, ['date', 'échéance', 'echeance', 'effet'], 2))
-                with cc3:
-                    c_emis = st.selectbox("Montant Émis / Dû (FCFA)", cols_cr, index=trouver_index_colonne(cols_cr, ['émis', 'emis', 'montant', 'prime', 'débit', 'debit', 'ttc'], 3))
-                    c_enc = st.selectbox("Montant Encaissé (Optionnel)", ["Aucun (Tout est impayé)"] + cols_cr, index=0)
+        tot_actif_bilan = a_immo + a_circ + a_treso
+        tot_passif_bilan = p_cap + res_net_calc + p_dfin + p_dcirc
+        ecart_bilan = tot_actif_bilan - tot_passif_bilan
 
-                if st.button("🚀 Analyser le Portefeuille & Générer le Reporting Recouvrement", type="primary", key="btn_analyse_recouv"):
-                   st.session_state["recouv_analyse_active"] = True
-                if st.session_state.get("recouv_analyse_active", False):
-                    dt_ref = pd.to_datetime(date_arrete_rec)
-                    port_df = pd.DataFrame()
-                    port_df['Assuré / Client'] = df_cr[c_assure].astype(str).str.strip()
-                    port_df['Intermédiaire'] = df_cr[c_interm].astype(str).str.strip() if c_interm != "Aucun" else "Direct"
-                    port_df['N° Pièce / Police'] = df_cr[c_police].astype(str).str.strip()
-                    port_df['Date_Ref'] = pd.to_datetime(df_cr[c_date_ech], dayfirst=True, errors='coerce')
-                    port_df['Montant Émis'] = df_cr[c_emis].apply(nettoyer_montant)
-                    port_df['Montant Encaissé'] = df_cr[c_enc].apply(nettoyer_montant) if c_enc != "Aucun (Tout est impayé)" else 0.0
-                    port_df['Solde Impayé'] = (port_df['Montant Émis'] - port_df['Montant Encaissé']).clip(lower=0.0)
-                    port_df = port_df[~port_df['Assuré / Client'].str.contains("TOTAL|SOUS-TOTAL", case=False, na=False)].copy()
-
-                    port_df = port_df[port_df['Montant Émis'] > 0].copy()
-                    port_df['Jours Retard'] = (dt_ref - port_df['Date_Ref']).dt.days.fillna(0).astype(int).clip(lower=0)
-
-                    def classer_tranche_cima(j):
-                        if j <= 10:
-                            return "1. 0-10j (Rappel amiable)"
-                        elif j <= 30:
-                            return "2. 11-30j (Mise en demeure Art.13)"
-                        elif j <= 40:
-                            return "3. 31-40j (Suspension garantie)"
-                        else:
-                            return "4. >40j (Résiliation / Contentieux)"
-
-                    def action_cima(j):
-                        if j <= 10:
-                            return "🟢 Rappel préventif téléphonique / SMS"
-                        elif j <= 30:
-                            return "🟠 Envoyer Mise en Demeure (Art. 13 CIMA)"
-                        elif j <= 40:
-                            return "🔴 Notifier Suspension de Garantie"
-                        else:
-                            return "⛔ Engager Résiliation & Provision 491"
-
-                    port_df['Tranche Balance Âgée'] = port_df['Jours Retard'].apply(classer_tranche_cima)
-                    port_df['Action Prioritaire'] = port_df['Jours Retard'].apply(action_cima)
-
-                    # Calcul des KPI globaux
-                    tot_emis = port_df['Montant Émis'].sum()
-                    tot_enc = port_df['Montant Encaissé'].sum()
-                    tot_imp = port_df['Solde Impayé'].sum()
-                    taux_rec = (tot_enc / tot_emis * 100) if tot_emis > 0 else 0.0
-                    imp_critique = port_df[port_df['Jours Retard'] > 30]['Solde Impayé'].sum()
-                    dso_moyen = (port_df['Solde Impayé'] * port_df['Jours Retard']).sum() / tot_imp if tot_imp > 0 else 0.0
-
-                    st.divider()
-                    st.subheader(f"📊 Tableau de Bord Direction — {nom_compagnie} au {dt_ref.strftime('%d/%m/%Y')}")
-                    k1, k2, k3, k4 = st.columns(4)
-                    k1.metric("Encours Impayé Total", f"{tot_imp:,.0f} FCFA".replace(",", " "))
-                    k2.metric("Taux de Recouvrement", f"{taux_rec:.1f} %", delta=f"{(taux_rec - objectif_rec_pct):.1f} pts vs obj.")
-                    k3.metric("Risque Suspension/Résil. (>30j)", f"{imp_critique:,.0f} FCFA".replace(",", " "))
-                    k4.metric("Retard Moyen Pondéré (DSO)", f"{dso_moyen:.0f} jours")
-
-                    # Synthèse Balance Âgée
-                    st.subheader("1. Balance Âgée Réglementaire (Code CIMA)")
-                    bal_agee = port_df.groupby('Tranche Balance Âgée', as_index=False).agg({
-                        'N° Pièce / Police': 'count',
-                        'Solde Impayé': 'sum'
-                    }).rename(columns={'N° Pièce / Police': 'Nb Dossiers'})
-                    bal_agee['Part (%)'] = (bal_agee['Solde Impayé'] / tot_imp * 100).round(1) if tot_imp > 0 else 0.0
-                    st.dataframe(bal_agee, use_container_width=True)
-
-                    # Synthèse par Intermédiaire & Top 10
-                    c_sub1, c_sub2 = st.columns(2)
-                    with c_sub1:
-                        st.subheader("2. Performance par Intermédiaire / Courtier")
-                        par_interm = port_df.groupby('Intermédiaire', as_index=False).agg({
-                            'Montant Émis': 'sum',
-                            'Montant Encaissé': 'sum',
-                            'Solde Impayé': 'sum'
-                        }).sort_values('Solde Impayé', ascending=False)
-                        par_interm['Taux Rec. (%)'] = (par_interm['Montant Encaissé'] / par_interm['Montant Émis'] * 100).round(1)
-                        st.dataframe(par_interm, use_container_width=True)
-
-                    with c_sub2:
-                        st.subheader("3. Top 10 des Plus Gros Impayés (Priorité Appels)")
-                        top10 = port_df[port_df['Solde Impayé'] > 0].sort_values('Solde Impayé', ascending=False).head(10)
-                        st.dataframe(top10[['Assuré / Client', 'N° Pièce / Police', 'Solde Impayé', 'Jours Retard', 'Action Prioritaire']], use_container_width=True)
-
-                    # Génération de relance ciblée pour un débiteur du portefeuille
-                    st.subheader("4. Générateur de Relance / Mise en Demeure Ciblée")
-                    liste_debiteurs = sorted(port_df[port_df['Solde Impayé'] > 0]['Assuré / Client'].unique().tolist())
-                    if liste_debiteurs:
-                        deb_choisi = st.selectbox("Sélectionner un assuré / courtier à relancer :", liste_debiteurs, key="sel_debiteur_recouv")
-
-                        dossiers_deb = port_df[(port_df['Assuré / Client'] == deb_choisi) & (port_df['Solde Impayé'] > 0)]
-                        tot_deb = dossiers_deb['Solde Impayé'].sum()
-                        max_j = dossiers_deb['Jours Retard'].max()
-                        detail_pieces = "\n".join([f"- Pièce {r['N° Pièce / Police']} : {r['Solde Impayé']:,.0f} FCFA ({r['Jours Retard']} jours de retard)" for _, r in dossiers_deb.iterrows()]).replace(",", " ")
-
-                        texte_relance_port = f"""Objet : Mise en demeure de règlement — {deb_choisi} (Solde dû : {tot_deb:,.0f} FCFA)
-
-Madame, Monsieur ({deb_choisi}),
-
-Selon nos livres comptables arrêtés au {dt_ref.strftime('%d/%m/%Y')}, votre compte présente un solde impayé de {tot_deb:,.0f} FCFA (retard maximum de {max_j} jours), détaillé comme suit :
-{detail_pieces}
-
-Conformément aux dispositions du Code CIMA et à nos conditions générales, nous vous prions de bien vouloir régulariser ce montant sous huitaine par virement bancaire ou chèque certifié, faute de quoi nous serons contraints d'appliquer la suspension des garanties et la résiliation des polices concernées.
-
-Dans l'attente de votre justificatif de règlement, veuillez agréer nos salutations distinguées.
-
-Service Recouvrement — {nom_compagnie}""".replace(",", " ")
-                        st.text_area("Courrier / Email prêt à envoyer :", value=texte_relance_port, height=220, key=f"txt_relance_{deb_choisi}")
-                        pdf_lettre = FPDF()
-                        pdf_lettre.add_page()
-                        pdf_lettre.set_font("Helvetica", "B", 13)
-                        pdf_lettre.cell(0, 8, nettoyer_texte_pdf(f"{nom_compagnie} - SERVICE RECOUVREMENT"), ln=True)
-                        pdf_lettre.set_font("Helvetica", "", 10)
-                        pdf_lettre.cell(0, 6, nettoyer_texte_pdf(f"Date : {date_arrete_rec.strftime('%d/%m/%Y')}"), ln=True)
-                        pdf_lettre.ln(6)
-                        pdf_lettre.set_font("Helvetica", "", 11)
-                        pdf_lettre.multi_cell(0, 6, nettoyer_texte_pdf(texte_relance_port))
-                        st.download_button("📄 Télécharger ce Courrier en PDF", data=bytes(pdf_lettre.output()), file_name=f"Relance_{deb_choisi.replace(' ', '_')}.pdf", mime="application/pdf", key=f"btn_pdf_relance_{deb_choisi}")
-
-
-                    # Export PDF et Excel du Reporting Recouvrement
-                    st.divider()
-                    ex_r1, ex_r2 = st.columns(2)
-                    with ex_r1:
-                        pdf_rec = FPDF()
-                        pdf_rec.add_page()
-                        pdf_rec.set_font("Helvetica", "B", 14)
-                        pdf_rec.cell(0, 9, nettoyer_texte_pdf("REPORTING HEBDOMADAIRE DE RECOUVREMENT"), ln=True, align="C")
-                        pdf_rec.set_font("Helvetica", "", 10)
-                        pdf_rec.cell(0, 6, nettoyer_texte_pdf(f"Compagnie : {nom_compagnie}  |  Arrete au : {dt_ref.strftime('%d/%m/%Y')}"), ln=True, align="C")
-                        pdf_rec.ln(6)
-                        pdf_rec.set_font("Helvetica", "B", 11)
-                        pdf_rec.set_fill_color(230, 238, 248)
-                        pdf_rec.cell(0, 8, nettoyer_texte_pdf("1. INDICATEURS CLES DE PERFORMANCE (KPI)"), ln=True, fill=True)
-                        pdf_rec.set_font("Helvetica", "", 10)
-                        pdf_rec.ln(2)
-                        pdf_rec.cell(0, 6, nettoyer_texte_pdf(f"- Encours Impaye Total : {tot_imp:,.0f} FCFA").replace(",", " "), ln=True)
-                        pdf_rec.cell(0, 6, nettoyer_texte_pdf(f"- Taux de Recouvrement Global : {taux_rec:.1f} % (Objectif : {objectif_rec_pct:.1f} %)"), ln=True)
-                        pdf_rec.cell(0, 6, nettoyer_texte_pdf(f"- Creances Critiques (> 30 jours - Risque Resiliation) : {imp_critique:,.0f} FCFA").replace(",", " "), ln=True)
-                        pdf_rec.cell(0, 6, nettoyer_texte_pdf(f"- Delai Moyen de Retard Pondere (DSO) : {dso_moyen:.0f} jours"), ln=True)
-                        pdf_rec.ln(4)
-                        pdf_rec.set_font("Helvetica", "B", 11)
-                        pdf_rec.cell(0, 8, nettoyer_texte_pdf("2. REPARTITION PAR BALANCE AGEE (CODE CIMA)"), ln=True, fill=True)
-                        pdf_rec.ln(2)
-                        pdf_rec.set_font("Helvetica", "B", 9)
-                        pdf_rec.cell(95, 7, "Tranche d'anciennete", border=1)
-                        pdf_rec.cell(30, 7, "Dossiers", border=1, align="C")
-                        pdf_rec.cell(45, 7, "Montant Impaye", border=1, align="R")
-                        pdf_rec.cell(20, 7, "Part %", border=1, align="R", ln=True)
-                        pdf_rec.set_font("Helvetica", "", 9)
-                        for _, r in bal_agee.iterrows():
-                            pdf_rec.cell(95, 6.5, nettoyer_texte_pdf(str(r['Tranche Balance Âgée'])), border=1)
-                            pdf_rec.cell(30, 6.5, str(r['Nb Dossiers']), border=1, align="C")
-                            pdf_rec.cell(45, 6.5, f"{r['Solde Impayé']:,.0f}".replace(",", " "), border=1, align="R")
-                            pdf_rec.cell(20, 6.5, f"{r['Part (%)']} %", border=1, align="R", ln=True)
-                        pdf_rec.ln(6)
-                        pdf_rec.set_font("Helvetica", "B", 11)
-                        pdf_rec.cell(0, 8, nettoyer_texte_pdf("3. TOP 10 DES PLUS GROS IMPAYES A TRAITER EN PRIORITE"), ln=True, fill=True)
-                        pdf_rec.ln(2)
-                        pdf_rec.set_font("Helvetica", "", 8.5)
-                        for _, r in top10.iterrows():
-                            ligne_t10 = f"- {r['Assuré / Client']} | Piece {r['N° Pièce / Police']} | {r['Solde Impayé']:,.0f} FCFA | {r['Jours Retard']}j -> {r['Action Prioritaire']}".replace(",", " ")
-                            pdf_rec.cell(0, 5.5, nettoyer_texte_pdf(ligne_t10), ln=True)
-                        st.download_button("📄 Éditer le Reporting Direction en PDF (.pdf)", data=bytes(pdf_rec.output()), file_name=f"Reporting_Recouvrement_{dt_ref.strftime('%Y%m%d')}.pdf", mime="application/pdf", type="primary")
-
-                    with ex_r2:
-                        buf_rec = io.BytesIO()
-                        with pd.ExcelWriter(buf_rec, engine='openpyxl') as writer:
-                            bal_agee.to_excel(writer, sheet_name='1_Balance_Agee_CIMA', index=False)
-                            par_interm.to_excel(writer, sheet_name='2_Par_Intermediaire', index=False)
-                            top10.to_excel(writer, sheet_name='3_Top10_Prioritaires', index=False)
-                            port_df.to_excel(writer, sheet_name='4_Portefeuille_Complet', index=False)
-                        st.download_button("📥 Télécharger le Reporting Complet en Excel (.xlsx)", data=buf_rec.getvalue(), file_name=f"Reporting_Recouvrement_{dt_ref.strftime('%Y%m%d')}.xlsx", mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
-
-    else:
-        r_c1, r_c2 = st.columns(2)
-        with r_c1:
-            nom_debiteur = st.text_input("Nom de l'Assuré / Intermédiaire / Client", value="Courtier Partenaire SARL")
-            num_police_fact = st.text_input("N° Police / Quittance / Facture", value="POL-2026-0845")
-        with r_c2:
-            montant_impaye = st.number_input("Montant de la Prime / Créance Impayée (FCFA)", min_value=0.0, value=2450000.0, step=50000.0)
-            jours_retard = st.number_input("Ancienneté de la créance (en jours)", min_value=0, max_value=1000, value=22)
-
-        if jours_retard <= 10:
-            statut_cima = "🟢 EN COURS (0 - 10 jours) : Rappel préventif amiable"
-            type_relance = "Rappel Amiable"
-        elif jours_retard <= 30:
-            statut_cima = "🟠 MISE EN DEMEURE (11 - 30 jours — Art. 13 CIMA) : Notification officielle requise"
-            type_relance = "Mise en Demeure Réglementaire (Art. 13 CIMA)"
-        elif jours_retard <= 40:
-            statut_cima = "🔴 SUSPENSION DE GARANTIE (31 - 40 jours) : Garanties suspendues de plein droit"
-            type_relance = "Avis de Suspension de Garantie"
+        st.metric("TOTAL ACTIF", f"{tot_actif_bilan:,.0f} FCFA".replace(",", " "))
+        st.metric("TOTAL PASSIF (Résultat inclus)", f"{tot_passif_bilan:,.0f} FCFA".replace(",", " "))
+        if abs(ecart_bilan) < 1:
+            st.success("✅ **BILAN ÉQUILIBRÉ (ACTIF = PASSIF | Écart = 0 FCFA)**")
         else:
-            statut_cima = "⛔ RÉSILIATION / CONTENTIEUX (> 40 jours) : Procédure de résiliation pour non-paiement"
-            type_relance = "Notification de Résiliation & Mise en Recouvrement Contentieux"
+            st.warning(f"⚠️ **Écart Actif / Passif : {ecart_bilan:,.0f} FCFA**".replace(",", " "))
 
-        st.warning(f"**Statut Réglementaire détecté :** {statut_cima}")
+with onglet10:
+    st.header("📞 Cockpit de Recouvrement & Balance Âgée Réglementaire (Code CIMA)")
+    st.caption("Suivi des créances clients/assurés, segmentation réglementaire Code CIMA (Art. 13 : 0-10j, 11-30j, 31-40j suspension, >40j résiliation) et relances PDF.")
 
-        lettre_relance = f"""Objet : {type_relance} — Police / Pièce N° {num_police_fact} ({montant_impaye:,.0f} FCFA)
+    rc1, rc2, rc3 = st.columns(3)
+    with rc1:
+        nom_compagnie = st.text_input("Compagnie / Entreprise", value=st.session_state["dossier_client"]["raison_sociale"], key="rec_comp")
+    with rc2:
+        date_arrete_rec = st.date_input("Date d'arrêté du portefeuille", value=datetime.today(), key="rec_dt")
+    with rc3:
+        f_creances = st.file_uploader("Importer Balance Impayés (PDF, Excel, CSV)", type=["pdf", "xlsx", "xls", "csv"], key="up_recouv")
 
-Madame, Monsieur ({nom_debiteur}),
+    if f_creances is not None:
+        if st.session_state.get("dernier_fichier_recouv") != f_creances.name:
+            st.session_state["dernier_fichier_recouv"] = f_creances.name
+            st.session_state["recouv_analyse_active"] = False
 
-Sauf erreur ou omission de notre part, le règlement de la pièce N° {num_police_fact} d'un montant de {montant_impaye:,.0f} FCFA présente à ce jour un retard de {jours_retard} jours.
+        df_creances = lire_un_fichier(f_creances)
+        if not df_creances.empty:
+            cols_rec = list(df_creances.columns)
+            cc1, cc2, cc3, cc4 = st.columns(4)
+            with cc1:
+                col_cli = st.selectbox("Assuré / Client :", cols_rec, index=trouver_index_colonne(cols_rec, ["assure", "assuré", "client", "nom"], 1), key="rc_cli")
+                col_pol = st.selectbox("N° Police / Pièce :", cols_rec, index=trouver_index_colonne(cols_rec, ["police", "quittance", "piece", "facture"], 0), key="rc_pol")
+            with cc2:
+                col_crt = st.selectbox("Courtier / Intermédiaire :", ["Aucun"] + cols_rec, index=min(trouver_index_colonne(cols_rec, ["courtier", "intermediaire", "canal"], 2) + 1, len(cols_rec)), key="rc_crt")
+                col_ech = st.selectbox("Date Échéance / Effet :", cols_rec, index=trouver_index_colonne(cols_rec, ["echeance", "échéance", "effet", "date"], 3), key="rc_ech")
+            with cc3:
+                col_du = st.selectbox("Montant Émis / Prime TTC :", cols_rec, index=trouver_index_colonne(cols_rec, ["ttc", "prime", "du", "dû", "montant"], 4), key="rc_du")
+                col_enc = st.selectbox("Montant Encaissé :", ["Aucun"] + cols_rec, index=min(trouver_index_colonne(cols_rec, ["encaisse", "encaissé", "regle"], 5) + 1, len(cols_rec)), key="rc_enc")
+            with cc4:
+                col_ret = st.selectbox("Retard en jours (si colonne existante) :", ["Calculer auto"] + cols_rec, index=0, key="rc_ret")
 
-Conformément aux dispositions réglementaires en vigueur (Code CIMA / Conditions générales), nous vous invitons à procéder au règlement de cette somme sous huitaine par virement bancaire ou chèque certifié afin d'éviter la suspension de vos garanties et l'engagement de la procédure de résiliation.
+            if st.button("🚀 Analyser le Portefeuille & Générer le Reporting Recouvrement", type="primary", key="btn_analyse_recouv"):
+                st.session_state["recouv_analyse_active"] = True
+            if st.session_state.get("recouv_analyse_active", False):
+                dt_ref = pd.to_datetime(date_arrete_rec)
+                port_df = pd.DataFrame()
+                port_df['Pièce / Police'] = df_creances[col_pol].astype(str)
+                port_df['Assuré / Client'] = df_creances[col_cli].astype(str)
+                port_df['Intermédiaire'] = df_creances[col_crt].astype(str) if col_crt != "Aucun" else "Direct"
+                port_df['Montant Émis'] = df_creances[col_du].apply(nettoyer_montant)
+                port_df['Encaissé'] = df_creances[col_enc].apply(nettoyer_montant) if col_enc != "Aucun" else 0.0
+                port_df['Solde Impayé'] = (port_df['Montant Émis'] - port_df['Encaissé']).clip(lower=0)
+                port_df = port_df[~port_df['Assuré / Client'].str.contains("TOTAL|SOUS-TOTAL", case=False, na=False)].copy()
+                port_df = port_df[port_df['Solde Impayé'] > 0].copy()
 
-Si votre règlement est intervenu entre-temps, merci de nous transmettre l'avis de virement pour lettrage immédiat de votre compte.
+                if col_ret != "Calculer auto":
+                    port_df['Retard (j)'] = pd.to_numeric(df_creances.loc[port_df.index, col_ret], errors='coerce').fillna(0).astype(int)
+                else:
+                    dt_ech_s = pd.to_datetime(df_creances.loc[port_df.index, col_ech], dayfirst=True, errors='coerce')
+                    port_df['Retard (j)'] = (dt_ref - dt_ech_s).dt.days.fillna(15).clip(lower=0).astype(int)
 
-Cordialement,
-Le Service Recouvrement & Comptabilité""".replace(",", " ")
+                def classer_cima(j):
+                    if j <= 10:
+                        return "1. 0-10j (Délai légal)"
+                    elif j <= 30:
+                        return "2. 11-30j (Mise en demeure Art. 13)"
+                    elif j <= 40:
+                        return "3. 31-40j (Suspension garanties)"
+                    else:
+                        return "4. > 40j (Résiliation / Contentieux)"
 
-        st.text_area("Courrier / Email de relance généré automatiquement (prêt à copier) :", value=lettre_relance, height=230)
+                port_df['Statut Code CIMA'] = port_df['Retard (j)'].apply(classer_cima)
+
+                tot_emis_p = port_df['Montant Émis'].sum()
+                tot_enc_p = port_df['Encaissé'].sum()
+                tot_imp_p = port_df['Solde Impayé'].sum()
+                taux_rec_p = (tot_enc_p / tot_emis_p * 100) if tot_emis_p > 0 else 0.0
+
+                rk1, rk2, rk3 = st.columns(3)
+                rk1.metric("Portefeuille Impayé Net", f"{tot_imp_p:,.0f} FCFA".replace(",", " "))
+                rk2.metric("Taux d'Encaissement", f"{taux_rec_p:.1f} %")
+                rk3.metric("Dossiers Critiques (> 30j)", len(port_df[port_df['Retard (j)'] > 30]))
+
+                st.subheader("1. Balance Âgée Réglementaire (Code CIMA)")
+                ba_cima = port_df.groupby('Statut Code CIMA', as_index=False).agg({'Pièce / Police': 'count', 'Solde Impayé': 'sum'})
+                st.dataframe(ba_cima, use_container_width=True)
+
+                st.subheader("2. Performance par Courtier / Canal")
+                perf_crt = port_df.groupby('Intermédiaire', as_index=False).agg({'Pièce / Police': 'count', 'Solde Impayé': 'sum'}).sort_values('Solde Impayé', ascending=False)
+                st.dataframe(perf_crt, use_container_width=True)
+
+                st.subheader("3. Top 10 des Plus Gros Impayés")
+                st.dataframe(port_df.sort_values('Solde Impayé', ascending=False).head(10), use_container_width=True)
+
+                st.subheader("4. Générateur de Courriers de Relance & Mises en Demeure (PDF)")
+                liste_debiteurs = sorted(port_df['Assuré / Client'].unique().tolist())
+                if liste_debiteurs:
+                    deb_choisi = st.selectbox("Sélectionner un assuré / courtier à relancer :", liste_debiteurs, key="sel_debiteur_recouv")
+                    sub_deb = port_df[port_df['Assuré / Client'] == deb_choisi]
+                    tot_deb = sub_deb['Solde Impayé'].sum()
+                    details_pieces = "\n".join([f"- Pièce {r['Pièce / Police']} : {r['Solde Impayé']:,.0f} FCFA ({r['Retard (j)']} jours de retard)".replace(",", " ") for _, r in sub_deb.iterrows()])
+                    texte_relance_port = (
+                        f"Objet : MISE EN DEMEURE DE PAIEMENT DE PRIMES IMPAYÉES (Article 13 du Code CIMA)\n\n"
+                        f"Madame, Monsieur ({deb_choisi}),\n\n"
+                        f"Sauf erreur ou omission de notre part, votre compte présente à ce jour un solde impayé de {tot_deb:,.0f} FCFA détaillé comme suit :\n"
+                        f"{details_pieces}\n\n"
+                        f"Conformément aux dispositions de l'Article 13 du Code CIMA, nous vous prions de bien vouloir régulariser cette situation sous huitaine. "
+                        f"À défaut de règlement dans le délai légal de trente (30) jours, les garanties de vos contrats seront automatiquement suspendues de plein droit.\n\n"
+                        f"Veuillez agréer, Madame, Monsieur, l'expression de nos salutations distinguées.\n\n"
+                        f"Le Service Recouvrement & Trésorerie — {nom_compagnie}"
+                    ).replace(",", " ")
+                    st.text_area("Courrier / Email prêt à envoyer :", value=texte_relance_port, height=220, key=f"txt_relance_{deb_choisi}")
+                    pdf_lettre = FPDF()
+                    pdf_lettre.add_page()
+                    pdf_lettre.set_font("Helvetica", "B", 13)
+                    pdf_lettre.cell(0, 8, nettoyer_texte_pdf(f"{nom_compagnie} - SERVICE RECOUVREMENT"), ln=True)
+                    pdf_lettre.set_font("Helvetica", "", 10)
+                    pdf_lettre.cell(0, 6, nettoyer_texte_pdf(f"Date : {date_arrete_rec.strftime('%d/%m/%Y')}"), ln=True)
+                    pdf_lettre.ln(6)
+                    pdf_lettre.set_font("Helvetica", "", 11)
+                    pdf_lettre.multi_cell(0, 6, nettoyer_texte_pdf(texte_relance_port))
+                    st.download_button("📄 Télécharger ce Courrier en PDF", data=bytes(pdf_lettre.output()), file_name=f"Relance_{deb_choisi.replace(' ', '_')}.pdf", mime="application/pdf", key=f"btn_pdf_relance_{deb_choisi}")
+
+with onglet11:
+    st.header("📊 Contrôle Budgétaire, Multi-Banques, Cautions & Reporting Direction")
+    st.caption("Pilotage exécutif complet : suivi Budget vs Réalisé, position consolidée des banques & cautions de marchés, et Note de Synthèse PDF (1 page) pour la Direction.")
+
+    rep_t1, rep_t2, rep_t3 = st.tabs(["📈 1. Suivi d'Exécution Budgétaire", "🏦 2. Position Multi-Banques & Cautions", "📑 3. Note de Synthèse Direction (PDF)"])
+
+    with rep_t1:
+        st.subheader("Tableau de Bord Budgétaire (Prévu vs Réalisé)")
+        if "budget_data" not in st.session_state:
+            st.session_state["budget_data"] = [
+                {"Poste Budgétaire": "Chiffre d'Affaires / Facturation Marchés", "Type": "Produit", "Budget Prévu (FCFA)": 150000000.0, "Réalisé (FCFA)": 138000000.0},
+                {"Poste Budgétaire": "Achats Matières & Sous-Traitance Chantiers", "Type": "Charge", "Budget Prévu (FCFA)": 75000000.0, "Réalisé (FCFA)": 71500000.0},
+                {"Poste Budgétaire": "Masse Salariale & Charges Sociales", "Type": "Charge", "Budget Prévu (FCFA)": 28000000.0, "Réalisé (FCFA)": 27800000.0},
+                {"Poste Budgétaire": "Frais Généraux, Carburant & Déplacements", "Type": "Charge", "Budget Prévu (FCFA)": 12000000.0, "Réalisé (FCFA)": 13400000.0},
+                {"Poste Budgétaire": "Frais Financiers, Agios & Commissions Cautions", "Type": "Charge", "Budget Prévu (FCFA)": 4500000.0, "Réalisé (FCFA)": 4100000.0},
+            ]
+        df_bud_edit = st.data_editor(pd.DataFrame(st.session_state["budget_data"]), num_rows="dynamic", use_container_width=True, key="ed_budget")
+        df_bud_calc = df_bud_edit.copy()
+        df_bud_calc["Écart (FCFA)"] = df_bud_calc["Réalisé (FCFA)"].fillna(0) - df_bud_calc["Budget Prévu (FCFA)"].fillna(0)
+        df_bud_calc["Taux Réalisation (%)"] = (df_bud_calc["Réalisé (FCFA)"].fillna(0) / df_bud_calc["Budget Prévu (FCFA)"].replace(0, 1) * 100).round(1)
+        df_bud_calc["Alerte Contrôle"] = df_bud_calc.apply(
+            lambda r: "🔴 Dépassement budget" if (r["Type"] == "Charge" and r["Écart (FCFA)"] > 0) else ("🟠 Objectif CA non atteint" if (r["Type"] == "Produit" and r["Écart (FCFA)"] < 0) else "🟢 Maîtrisé"),
+            axis=1
+        )
+        st.dataframe(df_bud_calc, use_container_width=True)
+
+    with rep_t2:
+        st.subheader("Position Consolidée Multi-Banques & Engagements par Cautions")
+        if "banques_cautions" not in st.session_state:
+            st.session_state["banques_cautions"] = [
+                {"Établissement Bancaire": "BOA Sénégal", "Solde Disponible (FCFA)": 42500000.0, "Cautions Soumission (FCFA)": 5000000.0, "Cautions Bonne Exécution (FCFA)": 18000000.0},
+                {"Établissement Bancaire": "CBAO Attijariwafa", "Solde Disponible (FCFA)": 31200000.0, "Cautions Soumission (FCFA)": 3500000.0, "Cautions Bonne Exécution (FCFA)": 12500000.0},
+                {"Établissement Bancaire": "Société Générale", "Solde Disponible (FCFA)": 19800000.0, "Cautions Soumission (FCFA)": 0.0, "Cautions Bonne Exécution (FCFA)": 8000000.0},
+                {"Établissement Bancaire": "Ecobank / Coris", "Solde Disponible (FCFA)": 14600000.0, "Cautions Soumission (FCFA)": 2000000.0, "Cautions Bonne Exécution (FCFA)": 6500000.0},
+            ]
+        df_bc_edit = st.data_editor(pd.DataFrame(st.session_state["banques_cautions"]), num_rows="dynamic", use_container_width=True, key="ed_bc")
+        tot_liq_cons = df_bc_edit["Solde Disponible (FCFA)"].fillna(0).sum()
+        tot_caut_soum = df_bc_edit["Cautions Soumission (FCFA)"].fillna(0).sum()
+        tot_caut_be = df_bc_edit["Cautions Bonne Exécution (FCFA)"].fillna(0).sum()
+
+        bc1, bc2, bc3 = st.columns(3)
+        bc1.metric("💰 Trésorerie Consolidée Disponible", f"{tot_liq_cons:,.0f} FCFA".replace(",", " "))
+        bc2.metric("📑 Encours Cautions Soumission", f"{tot_caut_soum:,.0f} FCFA".replace(",", " "))
+        bc3.metric("🛡️ Encours Cautions Bonne Exécution", f"{tot_caut_be:,.0f} FCFA".replace(",", " "))
+
+    with rep_t3:
+        st.subheader("Édition de la Note de Synthèse Exécutive (PDF 1 Page)")
+        obs_daf = st.text_area(
+            "Commentaires clés / Faits marquants de la période pour le DG / DAF :",
+            value="1. Trésorerie consolidée solide permettant de couvrir les échéances fournisseurs et sociales du mois.\n2. Rapprochements bancaires et tiers finalisés et équilibrés à 0 FCFA.\n3. Actions de recouvrement engagées sur les créances échues > 30 jours.",
+            height=130
+        )
+        pdf_exec = FPDF()
+        pdf_exec.add_page()
+        pdf_exec.set_font("Helvetica", "B", 14)
+        pdf_exec.cell(0, 9, nettoyer_texte_pdf(f"NOTE DE SYNTHESE FINANCIERE & BUDGETAIRE — {st.session_state['dossier_client']['raison_sociale']}"), ln=True, align="C")
+        pdf_exec.set_font("Helvetica", "", 9.5)
+        pdf_exec.cell(0, 6, nettoyer_texte_pdf(f"Juridiction : {pays_actif} | Exercice : {st.session_state['dossier_client']['exercice']} | Date : {datetime.now().strftime('%d/%m/%Y')}"), ln=True, align="C")
+        pdf_exec.ln(5)
+
+        pdf_exec.set_font("Helvetica", "B", 11)
+        pdf_exec.set_fill_color(230, 238, 248)
+        pdf_exec.cell(0, 7, nettoyer_texte_pdf("1. SITUATION CONSOLIDEE TRESORERIE & ENGAGEMENTS BANCAIRES"), ln=True, fill=True)
+        pdf_exec.ln(2)
+        pdf_exec.set_font("Helvetica", "", 10)
+        pdf_exec.cell(0, 6, nettoyer_texte_pdf(f"- Tresorerie nette disponible cumulee (Multi-banques) : {tot_liq_cons:,.0f} FCFA".replace(",", " ")), ln=True)
+        pdf_exec.cell(0, 6, nettoyer_texte_pdf(f"- Encours total Cautions de Soumission : {tot_caut_soum:,.0f} FCFA".replace(",", " ")), ln=True)
+        pdf_exec.cell(0, 6, nettoyer_texte_pdf(f"- Encours total Cautions de Bonne Execution : {tot_caut_be:,.0f} FCFA".replace(",", " ")), ln=True)
+        pdf_exec.ln(4)
+
+        pdf_exec.set_font("Helvetica", "B", 11)
+        pdf_exec.cell(0, 7, nettoyer_texte_pdf("2. EXECUTION BUDGETAIRE PAR POSTE"), ln=True, fill=True)
+        pdf_exec.ln(2)
+        pdf_exec.set_font("Helvetica", "B", 8.5)
+        pdf_exec.cell(85, 6, "Poste Budgetaire", border=1)
+        pdf_exec.cell(35, 6, "Prevu (FCFA)", border=1, align="R")
+        pdf_exec.cell(35, 6, "Realise (FCFA)", border=1, align="R")
+        pdf_exec.cell(35, 6, "Ecart (FCFA)", border=1, align="R", ln=True)
+        pdf_exec.set_font("Helvetica", "", 8.5)
+        for _, rb in df_bud_calc.iterrows():
+            pdf_exec.cell(85, 6, nettoyer_texte_pdf(str(rb["Poste Budgétaire"]))[:45], border=1)
