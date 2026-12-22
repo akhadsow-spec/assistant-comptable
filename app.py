@@ -28,10 +28,67 @@ if not st.session_state["authentifie"]:
             st.error("❌ Mot de passe incorrect. Veuillez réessayer.")
     st.stop()
 
+if "dossier_client" not in st.session_state:
+    st.session_state["dossier_client"] = {
+        "raison_sociale": "PME Client Démo",
+        "regime_depart": "Reprise comptabilité existante (Balance)",
+        "identifiant_fiscal": "",
+        "exercice": "2026",
+        "date_reprise": datetime.today().strftime("%Y-%m-%d")
+    }
+if "journal_central" not in st.session_state:
+    st.session_state["journal_central"] = pd.DataFrame(
+        columns=["Date", "Journal", "Piece", "Compte", "Libelle", "Debit", "Credit"]
+    )
+
 with st.sidebar:
     st.success("🟢 Session sécurisée active")
-    pays_actif = st.radio("🌍 Pays :", ["🇸🇳 Sénégal (DGID / IPRES)", "🇨🇮 Côte d'Ivoire (DGI / CNPS)"])
-    st.info("💡 **Confidentialité :** Vos fichiers sont traités en mémoire vive et supprimés dès la fermeture.")
+    pays_actif = st.radio("🌍 Pays :", ["SN Sénégal (DGID / IPRES)", "CI Côte d'Ivoire (DGI / CNPS)"])
+
+    st.divider()
+    st.subheader("🏢 Dossier PME / PMI")
+
+    fichier_dossier = st.file_uploader("📂 Ouvrir un Dossier sauvegardé (.xlsx)", type=["xlsx"], key="up_dossier_client")
+    if fichier_dossier is not None and st.session_state.get("dernier_dossier_charge") != fichier_dossier.name:
+        try:
+            xls_dos = pd.ExcelFile(fichier_dossier)
+            if "Fiche_Client" in xls_dos.sheet_names:
+                df_f = pd.read_excel(xls_dos, sheet_name="Fiche_Client")
+                if not df_f.empty:
+                    st.session_state["dossier_client"] = df_f.iloc[0].fillna("").to_dict()
+            if "Journal_Central" in xls_dos.sheet_names:
+                st.session_state["journal_central"] = pd.read_excel(xls_dos, sheet_name="Journal_Central")
+            st.session_state["dernier_dossier_charge"] = fichier_dossier.name
+            st.success("✅ Dossier client restauré !")
+        except Exception as e:
+            st.error(f"Erreur lecture dossier : {e}")
+
+    dos = st.session_state["dossier_client"]
+    dos["raison_sociale"] = st.text_input("Raison Sociale / Commerçant :", value=str(dos.get("raison_sociale", "")), key="in_rs")
+    options_regime = ["Reprise comptabilité existante (Balance)", "Démarrage à zéro (Transition Informel -> Formel)"]
+    idx_reg = options_regime.index(dos["regime_depart"]) if dos.get("regime_depart") in options_regime else 0
+    dos["regime_depart"] = st.selectbox("Situation de départ :", options_regime, index=idx_reg, key="in_reg")
+    lbl_fisc = "NINEA / RCCM (si disponible) :" if "SN" in pays_actif else "NCC / RCCM (si disponible) :"
+    dos["identifiant_fiscal"] = st.text_input(lbl_fisc, value=str(dos.get("identifiant_fiscal", "")), key="in_fisc")
+    dos["exercice"] = st.text_input("Exercice comptable :", value=str(dos.get("exercice", "2026")), key="in_exo")
+    dos["date_reprise"] = st.text_input("Date de démarrage / reprise :", value=str(dos.get("date_reprise", "")), key="in_rep")
+
+    buf_dos = io.BytesIO()
+    with pd.ExcelWriter(buf_dos, engine="openpyxl") as writer:
+        pd.DataFrame([dos]).to_excel(writer, sheet_name="Fiche_Client", index=False)
+        st.session_state["journal_central"].to_excel(writer, sheet_name="Journal_Central", index=False)
+    nom_sauv = f"Dossier_{dos['raison_sociale'].replace(' ', '_')}_{dos['exercice']}.xlsx"
+    st.download_button(
+        "💾 Sauvegarder Dossier Complet (.xlsx)",
+        data=buf_dos.getvalue(),
+        file_name=nom_sauv,
+        mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        type="primary",
+        key="btn_dl_dossier"
+    )
+
+    st.divider()
+    st.info("🔒 **Confidentialité :** Vos données sont conservées en session et exportables à tout moment.")
     if st.button("🔒 Verrouiller / Déconnexion"):
         st.session_state["authentifie"] = False
         st.rerun()
@@ -339,7 +396,8 @@ def generer_pdf_rapprochement_tiers(nom_ent, nom_tiers, date_arrete, synthese_ro
     pdf.cell(95, 6, nettoyer_texte_pdf(f"Visa Partenaire ({nom_tiers})"), border=0, ln=True, align="R")
     return bytes(pdf.output())
 
-onglet1, onglet2, onglet3, onglet4, onglet5, onglet6, onglet7, onglet8, onglet9, onglet10 = st.tabs([
+onglet0, onglet1, onglet2, onglet3, onglet4, onglet5, onglet6, onglet7, onglet8, onglet9, onglet10 = st.tabs([
+    "📂 0. Dossier & Reprise",
     "🏦 1. Banque",
     "🤝 2. Tiers",
     "💼 3. Trésorerie",
@@ -351,6 +409,129 @@ onglet1, onglet2, onglet3, onglet4, onglet5, onglet6, onglet7, onglet8, onglet9,
     "📈 9. Bilans & TFT",
     "📞 10. Recouvrement"
 ])
+with onglet0:
+    dos = st.session_state["dossier_client"]
+    st.header(f"📂 Espace Dossier & Reprise Comptable — {dos['raison_sociale']}")
+    st.caption(f"Juridiction : {pays_actif} | Identifiant : {dos['identifiant_fiscal'] or 'En cours d’immatriculation'} | Exercice : {dos['exercice']}")
+
+    if dos["regime_depart"] == "Démarrage à zéro (Transition Informel -> Formel)":
+        st.subheader("🚀 Démarrage à Zéro : Établissement du Bilan d'Ouverture Initial (SYSCOHADA)")
+        st.info("💡 Saisissez l'inventaire physique et financier réel au jour du démarrage. L'application calcule automatiquement le Capital Initial (Compte 103 / 101) et génère l'écriture d'ouverture équilibrée.")
+        c_act, c_pas = st.columns(2)
+        with c_act:
+            st.markdown("**1. Inventaire de l'Actif (Ce que l'entreprise possède)**")
+            val_immo = st.number_input("Locaux, Véhicules & Matériels (Compte 23/24) :", min_value=0.0, step=100000.0, key="init_immo")
+            val_stock = st.number_input("Stock de marchandises inventorié (Compte 31) :", min_value=0.0, step=50000.0, key="init_stock")
+            val_creances = st.number_input("Créances clients à recouvrer (Compte 411) :", min_value=0.0, step=50000.0, key="init_creances")
+            val_banque = st.number_input("Solde réel en Banque (Compte 521) :", min_value=0.0, step=50000.0, key="init_banque")
+            val_caisse = st.number_input("Espèces en Caisse / Coffre (Compte 571) :", min_value=0.0, step=10000.0, key="init_caisse")
+        with c_pas:
+            st.markdown("**2. Inventaire des Dettes (Ce que l'entreprise doit)**")
+            val_fourn = st.number_input("Dettes Fournisseurs à payer (Compte 401) :", min_value=0.0, step=50000.0, key="init_fourn")
+            val_emprunt = st.number_input("Emprunts bancaires / Dettes fin. (Compte 162) :", min_value=0.0, step=100000.0, key="init_emp")
+            compte_cap = st.selectbox("Forme juridique / Compte Capital :", ["103 - Capital personnel (Entreprise Individuelle)", "101 - Capital social (SARL / SUARL / SA)"], key="init_cap_type")
+
+            tot_actif_init = val_immo + val_stock + val_creances + val_banque + val_caisse
+            tot_dettes_init = val_fourn + val_emprunt
+            capital_calcule = tot_actif_init - tot_dettes_init
+
+            st.metric("Total Actif Inventorié", f"{tot_actif_init:,.0f} FCFA".replace(",", " "))
+            st.metric("Capital Initial Calculé (Actif - Dettes)", f"{capital_calcule:,.0f} FCFA".replace(",", " "))
+
+        if st.button("✅ Générer l'Écriture d'Ouverture (Journal AN)", type="primary", key="btn_gen_init"):
+            if tot_actif_init <= 0:
+                st.warning("Veuillez saisir au moins un élément d'actif supérieur à 0 FCFA.")
+            else:
+                num_cap = compte_cap.split(" - ")[0]
+                dt_op = dos["date_reprise"]
+                lignes_an = []
+                postes = [
+                    ("241000", "Matériel, mobilier & équipements initiaux", val_immo, 0.0),
+                    ("311000", "Stock initial de marchandises inventorié", val_stock, 0.0),
+                    ("411000", "Créances clients reprises à l'ouverture", val_creances, 0.0),
+                    ("521000", "Solde banque initial à l'ouverture", val_banque, 0.0),
+                    ("571000", "Espèces en caisse à l'ouverture", val_caisse, 0.0),
+                    ("401000", "Dettes fournisseurs reprises à l'ouverture", 0.0, val_fourn),
+                    ("162000", "Emprunts et dettes financières à l'ouverture", 0.0, val_emprunt),
+                ]
+                for cpt, lib, deb, cred in postes:
+                    if deb > 0 or cred > 0:
+                        lignes_an.append({"Date": dt_op, "Journal": "AN", "Piece": "OUV-001", "Compte": cpt, "Libelle": lib, "Debit": deb, "Credit": cred})
+                if capital_calcule >= 0:
+                    lignes_an.append({"Date": dt_op, "Journal": "AN", "Piece": "OUV-001", "Compte": f"{num_cap}000", "Libelle": "Capital initial d'ouverture (Inventaire)", "Debit": 0.0, "Credit": capital_calcule})
+                else:
+                    lignes_an.append({"Date": dt_op, "Journal": "AN", "Piece": "OUV-001", "Compte": f"{num_cap}000", "Libelle": "Situation nette initiale débitrice", "Debit": abs(capital_calcule), "Credit": 0.0})
+
+                df_an_new = pd.DataFrame(lignes_an)
+                st.session_state["journal_central"] = pd.concat([st.session_state["journal_central"], df_an_new], ignore_index=True)
+                st.success("✅ Écriture d'ouverture (AN) générée et enregistrée dans le Journal Central ! Pensez à sauvegarder le dossier à gauche.")
+
+    else:
+        st.subheader("📥 Reprise de Comptabilité Existante en Cours d'Exercice (Import Balance)")
+        st.info("💡 Importez la dernière Balance Générale du client (Excel ou CSV) pour injecter automatiquement les soldes d'ouverture dans le Journal Central (AN).")
+        f_rep_bal = st.file_uploader("Charger la Balance de reprise (Excel / CSV)", type=["xlsx", "xls", "csv"], key="up_bal_reprise")
+        if f_rep_bal is not None:
+            df_rep = lire_un_fichier(f_rep_bal)
+            if not df_rep.empty:
+                st.dataframe(df_rep.head(10), use_container_width=True)
+                cols_r = list(df_rep.columns)
+                cr1, cr2, cr3, cr4 = st.columns(4)
+                with cr1:
+                    col_c_rep = st.selectbox("Colonne Compte :", cols_r, index=trouver_index_colonne(cols_r, ["compte", "num"], 0), key="rep_c")
+                with cr2:
+                    col_l_rep = st.selectbox("Colonne Intitulé :", cols_r, index=trouver_index_colonne(cols_r, ["libelle", "intitule", "nom"], 1), key="rep_l")
+                with cr3:
+                    col_d_rep = st.selectbox("Colonne Solde Débit :", cols_r, index=trouver_index_colonne(cols_r, ["debit", "débit"], 2), key="rep_d")
+                with cr4:
+                    col_cr_rep = st.selectbox("Colonne Solde Crédit :", cols_r, index=trouver_index_colonne(cols_r, ["credit", "crédit"], 3), key="rep_cr")
+
+                if st.button("🚀 Importer ces À-Nouveaux dans le Journal Central", type="primary", key="btn_imp_rep"):
+                    lignes_rep = []
+                    for _, row in df_rep.iterrows():
+                        cpt_val = str(row[col_c_rep]).strip()
+                        if cpt_val and cpt_val[0].isdigit():
+                            d_v = nettoyer_montant(row[col_d_rep])
+                            c_v = nettoyer_montant(row[col_cr_rep])
+                            if d_v > 0 or c_v > 0:
+                                lignes_rep.append({
+                                    "Date": dos["date_reprise"],
+                                    "Journal": "AN",
+                                    "Piece": "REP-001",
+                                    "Compte": cpt_val,
+                                    "Libelle": f"Reprise : {str(row[col_l_rep]).strip()}",
+                                    "Debit": d_v,
+                                    "Credit": c_v
+                                })
+                    if lignes_rep:
+                        st.session_state["journal_central"] = pd.concat([st.session_state["journal_central"], pd.DataFrame(lignes_rep)], ignore_index=True)
+                        st.success(f"✅ {len(lignes_rep)} lignes d'à-nouveaux injectées dans le Journal Central !")
+
+    st.divider()
+    st.subheader("📒 Journal Général Central & Balance Générale Temps Réel")
+    jc = st.session_state["journal_central"]
+    if jc.empty:
+        st.warning("Le Journal Central de ce dossier est vide pour l'instant. Générez une ouverture ci-dessus ou ouvrez un dossier sauvegardé à gauche.")
+    else:
+        tot_d_jc = jc["Debit"].sum()
+        tot_c_jc = jc["Credit"].sum()
+        ecart_jc = tot_d_jc - tot_c_jc
+        m1, m2, m3 = st.columns(3)
+        m1.metric("Total Débit Journal", f"{tot_d_jc:,.0f} FCFA".replace(",", " "))
+        m2.metric("Total Crédit Journal", f"{tot_c_jc:,.0f} FCFA".replace(",", " "))
+        m3.metric("Contrôle Équilibre (Écart)", f"{ecart_jc:,.0f} FCFA".replace(",", " "))
+
+        t_jc, t_bg = st.tabs(["📜 Journal Général Central", "⚖️ Balance Générale SYSCOHADA"])
+        with t_jc:
+            st.dataframe(jc, use_container_width=True)
+            if st.button("🗑️ Vider le Journal Central de ce dossier", key="btn_clear_jc"):
+                st.session_state["journal_central"] = pd.DataFrame(columns=["Date", "Journal", "Piece", "Compte", "Libelle", "Debit", "Credit"])
+                st.rerun()
+        with t_bg:
+            bg = jc.groupby("Compte", as_index=False).agg({"Libelle": "first", "Debit": "sum", "Credit": "sum"})
+            bg["Solde Debiteur"] = (bg["Debit"] - bg["Credit"]).clip(lower=0)
+            bg["Solde Crediteur"] = (bg["Credit"] - bg["Debit"]).clip(lower=0)
+            st.dataframe(bg, use_container_width=True)
+
 with onglet1:
     st.header("🏦 État de Rapprochement Bancaire Officiel (Format 8 Rubriques)")
     st.caption("Détecte automatiquement vos colonnes et soldes finaux, reprend les suspens N-1 et prouve l'équilibre (6 - 7 = 0).")
@@ -537,6 +718,45 @@ with onglet1:
                     st.download_button("📄 Éditer l'État de Rapprochement Bancaire en PDF (.pdf)", data=pdf_bq_bytes, file_name=f"Rapprochement_Bancaire_{date_arr_bq}.pdf", mime="application/pdf", type="primary")
                 buf_bq = io.BytesIO()
                 with pd.ExcelWriter(buf_bq, engine='openpyxl') as writer:
+                    # 1. Feuille principale "Modèle DAF" sur une page avec formules Excel dynamiques
+                    ws_daf = writer.book.create_sheet(title='1_Etat_Rapprochement_DAF')
+                    ws_daf.append(["ETAT DE RAPPROCHEMENT BANCAIRE", "", "", ""])
+                    ws_daf.append([f"Entreprise : {nom_soc_bq}", "", f"Banque / Compte : {nom_banque_cpt}", f"Arrêté au : {date_arrete_bq}"])
+                    ws_daf.append(["", "", "", ""])
+                    ws_daf.append(["1. Solde réel en comptabilité", "", "", float(solde_compta_bq)])
+                    row_s1 = ws_daf.max_row
+
+                    def _ajouter_rubrique_daf(titre_rub, df_rub):
+                        ws_daf.append(["", "", "", ""])
+                        ws_daf.append([titre_rub, "", "", ""])
+                        ws_daf.append(["Date", "N° Document", "Libellé / Observations", "Montant (FCFA)"])
+                        start_r = ws_daf.max_row + 1
+                        if df_rub.empty:
+                            ws_daf.append(["", "", "Aucun suspens", 0.0])
+                        else:
+                            c_dt = next((c for c in df_rub.columns if 'date' in c.lower()), df_rub.columns[0])
+                            c_doc = next((c for c in df_rub.columns if 'doc' in c.lower() or 'piece' in c.lower() or 'ref' in c.lower()), df_rub.columns[0])
+                            c_lib = next((c for c in df_rub.columns if 'lib' in c.lower() or 'fourn' in c.lower() or 'obs' in c.lower()), df_rub.columns[0])
+                            c_mnt = next((c for c in df_rub.columns if 'montant' in c.lower() or 'solde' in c.lower()), df_rub.columns[-1])
+                            for _, r_item in df_rub.iterrows():
+                                ws_daf.append([str(r_item[c_dt]), str(r_item[c_doc]), str(r_item[c_lib]), float(nettoyer_montant(r_item[c_mnt]))])
+                        end_r = ws_daf.max_row
+                        ws_daf.append(["", "", f"Sous-total {titre_rub[:2]}", f"=SUM(D{start_r}:D{end_r})"])
+                        return ws_daf.max_row
+
+                    row_s2 = _ajouter_rubrique_daf("2. (-) Mouvements (débit) en comptabilité non en banque", df_2)
+                    row_s3 = _ajouter_rubrique_daf("3. (+) Mouvements (crédit) en comptabilité non en banque", df_3)
+                    row_s4 = _ajouter_rubrique_daf("4. (-) Mouvements (débit) en banque non en comptabilité", df_4)
+                    row_s5 = _ajouter_rubrique_daf("5. (+) Mouvements (crédit) en banque non en comptabilité", df_5)
+
+                    ws_daf.append(["", "", "", ""])
+                    ws_daf.append(["6. = Solde rapproché (1 - 2 + 3 - 4 + 5)", "", "", f"=D{row_s1}-D{row_s2}+D{row_s3}-D{row_s4}+D{row_s5}"])
+                    row_s6 = ws_daf.max_row
+                    ws_daf.append(["7. Solde réel sur le relevé bancaire", "", "", float(solde_fin_banque)])
+                    row_s7 = ws_daf.max_row
+                    ws_daf.append(["8. Différence résiduelle (6 - 7) [PREUVE = 0]", "", "", f"=D{row_s6}-D{row_s7}"])
+
+                    # 2. Onglets techniques conservés pour la reprise automatique N+1
                     recap_bq_df.to_excel(writer, sheet_name='Synthese_8_Rubriques', index=False)
                     df_2.to_excel(writer, sheet_name='2_Debit_Compta', index=False)
                     df_3.to_excel(writer, sheet_name='3_Credit_Compta', index=False)
@@ -724,13 +944,13 @@ with onglet2:
                 preuve_finale = solde_reconcilie_calc - solde_oppose_tiers
 
                 synthese_rows = [
-                    {"Rubrique": f"1. Solde comptable repere dans votre ERP ({nom_entreprise})", "Montant": solde_av_erp},
+                    {"Rubrique": f"1. Solde reel dans notre comptabilite ({nom_entreprise})", "Montant": solde_av_erp},
                     {"Rubrique": f"2. (-) Factures comptabilisees chez {nom_entreprise} absentes chez {nom_partenaire}", "Montant": fact_erp_seul},
                     {"Rubrique": f"3. (+) Factures recues de {nom_partenaire} non encore saisies dans votre ERP", "Montant": fact_tiers_seul},
                     {"Rubrique": "4. (-/+) Ajustement ecarts de valorisation (HT/TVA/Remises) sur factures communes", "Montant": -ecarts_prix},
                     {"Rubrique": "5. (-/+) Ecart net sur reglements / acomptes / notes de debit hors factures", "Montant": -ecart_reglements_complet},
                     {"Rubrique": "6. = Solde reconstitue apres ajustements", "Montant": solde_reconcilie_calc},
-                    {"Rubrique": f"7. Solde miroir repere sur le releve du tiers ({nom_partenaire})", "Montant": solde_oppose_tiers},
+                    {"Rubrique": f"7. Solde reel sur le releve du tiers ({nom_partenaire})", "Montant": solde_oppose_tiers},
                     {"Rubrique": "8. PREUVE DE VERIFICATION : Difference residuelle (6 - 7)", "Montant": preuve_finale}
                 ]
                 synthese_df = pd.DataFrame(synthese_rows)
@@ -772,13 +992,60 @@ with onglet2:
                 with b_pdf:
                     st.download_button("📄 Éditer le Rapport Complet en PDF Officiel (.pdf)", data=pdf_tiers_bytes, file_name=f"Audit_Rapprochement_{nom_partenaire}.pdf", mime="application/pdf", type="primary")
 
+                # Séparation des avoirs/annulations qui s'annulent entre eux pour alléger la lecture DAF
+                anom_actives = anomalies_df.copy()
+                anom_neutralisees = pd.DataFrame(columns=anomalies_df.columns)
+                if not anom_actives.empty and 'Écart (ERP - Tiers)' in anom_actives.columns:
+                    anom_actives['_abs_ecart'] = anom_actives['Écart (ERP - Tiers)'].abs().round(0)
+                    comptes_abs = anom_actives.groupby('_abs_ecart')['Écart (ERP - Tiers)'].agg(['count', 'sum'])
+                    montants_neutres = comptes_abs[(comptes_abs['count'] >= 2) & (comptes_abs['sum'].abs() < 1)].index.tolist()
+                    if montants_neutres:
+                        anom_neutralisees = anom_actives[anom_actives['_abs_ecart'].isin(montants_neutres)].drop(columns=['_abs_ecart'])
+                        anom_actives = anom_actives[~anom_actives['_abs_ecart'].isin(montants_neutres)].drop(columns=['_abs_ecart'])
+                    else:
+                        anom_actives = anom_actives.drop(columns=['_abs_ecart'])
+
                 buf_tiers = io.BytesIO()
                 with pd.ExcelWriter(buf_tiers, engine='openpyxl') as writer:
-                    synthese_df.to_excel(writer, sheet_name='1_Synthese_Officielle', index=False)
-                    anomalies_df.to_excel(writer, sheet_name='2_Detail_Ecarts_Commentes', index=False)
+                    synthese_df.to_excel(writer, sheet_name='1_Synthese_DAF', index=False)
+                    anom_actives.to_excel(writer, sheet_name='2_Instances_Actives', index=False)
                     ok_df.to_excel(writer, sheet_name='3_Factures_Validees', index=False)
                     int_autres.to_excel(writer, sheet_name='4_Reglements_Entreprise', index=False)
                     ext_autres.to_excel(writer, sheet_name='5_Reglements_Tiers', index=False)
+                    if not anom_neutralisees.empty:
+                        anom_neutralisees.to_excel(writer, sheet_name='6_Avoirs_Neutralises', index=False)
+
+                    ws_s = writer.sheets['1_Synthese_DAF']
+                    n_act = len(anom_actives) + 1
+                    # Injection des formules Excel dynamiques sur la colonne Montant (B2 à B9)
+                    if n_act >= 2:
+                        ws_s['B3'] = f'=SUMIF(\'2_Instances_Actives\'!N2:N{n_act}, "*absente du releve*", \'2_Instances_Actives\'!M2:M{n_act})'
+                        ws_s['B4'] = f'=-SUMIF(\'2_Instances_Actives\'!N2:N{n_act}, "*non encore saisie*", \'2_Instances_Actives\'!M2:M{n_act})'
+                        ws_s['B5'] = f'=-SUMIF(\'2_Instances_Actives\'!N2:N{n_act}, "*Ecart de valorisation*", \'2_Instances_Actives\'!M2:M{n_act})'
+                    ws_s['B7'] = '=B2-B3+B4+B5+B6'
+                    ws_s['B9'] = '=B7-B8'
+
+                    # Ajout du tableau récapitulatif "Vision 1 Coup d'Oeil DAF" juste en dessous (lignes 12 à 16)
+                    ws_s['A12'] = "SYNTHÈSE EXÉCUTIVE PAR NATURE D'INSTANCE (VISION 1 COUP D'OEIL)"
+                    ws_s['A13'] = "Catégorie d'anomalie à traiter"
+                    ws_s['B13'] = "Nombre de pièces"
+                    ws_s['C13'] = "Impact Net (FCFA)"
+                    categories_daf = [
+                        ("1. Factures comptabilisées chez nous, absentes chez le Tiers", "*absente du releve*"),
+                        ("2. Factures émises par le Tiers, non encore saisies chez nous", "*non encore saisie*"),
+                        ("3. Écarts de valorisation (HT / TVA / Remises) sur factures communes", "*Ecart de valorisation*")
+                    ]
+                    for idx_c, (lib_c, crit_c) in enumerate(categories_daf, start=14):
+                        ws_s[f'A{idx_c}'] = lib_c
+                        if n_act >= 2:
+                            ws_s[f'B{idx_c}'] = f'=COUNTIF(\'2_Instances_Actives\'!N2:N{n_act}, "{crit_c}")'
+                            ws_s[f'C{idx_c}'] = f'=SUMIF(\'2_Instances_Actives\'!N2:N{n_act}, "{crit_c}", \'2_Instances_Actives\'!M2:M{n_act})'
+                        else:
+                            ws_s[f'B{idx_c}'] = 0
+                            ws_s[f'C{idx_c}'] = 0
+                    ws_s['A17'] = "TOTAL DES INSTANCES ACTIVES À TRAITER"
+                    ws_s['B17'] = "=SUM(B14:B16)"
+                    ws_s['C17'] = "=SUM(C14:C16)"
                 with b_xl:
                     st.download_button("📥 Télécharger le Dossier Complet en Excel (.xlsx)", data=buf_tiers.getvalue(), file_name=f"Audit_Rapprochement_{nom_partenaire}.xlsx", mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
 
@@ -946,6 +1213,9 @@ with onglet4:
                 {"Date": c_date_p, "Journal": "BQ", "N° Pièce": c_num_p, "Compte": "521000", "Libellé": f"Mouvement banque {c_tiers_p}", "Débit": 0.0, "Crédit": c_ttc_p},
             ]
         st.session_state["ecritures_saisies"].extend(lignes)
+        df_ocr_jc = pd.DataFrame(lignes).rename(columns={"N° Pièce": "Piece", "Libellé": "Libelle", "Débit": "Debit", "Crédit": "Credit"})
+        st.session_state["journal_central"] = pd.concat([st.session_state["journal_central"], df_ocr_jc[["Date", "Journal", "Piece", "Compte", "Libelle", "Debit", "Credit"]]], ignore_index=True)
+
         st.success("✅ Écriture ajoutée au brouillard comptable !")
 
     if st.session_state["ecritures_saisies"]:
