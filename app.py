@@ -817,6 +817,8 @@ with onglet1:
                 buf_bq = io.BytesIO()
                 with pd.ExcelWriter(buf_bq, engine='openpyxl') as writer:
                     ws_daf = writer.book.create_sheet(title='1_Rapprochement_DAF')
+                    if 'Sheet' in writer.book.sheetnames: del writer.book['Sheet']
+
                     fill_h = PatternFill(start_color="8EA9DB", end_color="8EA9DB", fill_type="solid")
                     fill_g = PatternFill(start_color="D9D9D9", end_color="D9D9D9", fill_type="solid")
                     f_tit = Font(name="Calibri", size=13, bold=True)
@@ -1156,6 +1158,8 @@ with onglet2:
                 buf_tiers = io.BytesIO()
                 with pd.ExcelWriter(buf_tiers, engine='openpyxl') as writer:
                     ws = writer.book.create_sheet(title='1_Rapprochement_DAF')
+                    if 'Sheet' in writer.book.sheetnames: del writer.book['Sheet']
+
                     fill_header = PatternFill(start_color="8EA9DB", end_color="8EA9DB", fill_type="solid")
                     fill_gris = PatternFill(start_color="D9D9D9", end_color="D9D9D9", fill_type="solid")
                     font_titre = Font(name="Calibri", size=13, bold=True)
@@ -1933,3 +1937,15 @@ with onglet11:
         pdf_exec.set_font("Helvetica", "", 8.5)
         for _, rb in df_bud_calc.iterrows():
             pdf_exec.cell(85, 6, nettoyer_texte_pdf(str(rb["Poste Budgétaire"]))[:45], border=1)
+            pdf_exec.cell(35, 6, f"{float(rb['Budget Prévu (FCFA)']):,.0f}".replace(",", " "), border=1, align="R")
+            pdf_exec.cell(35, 6, f"{float(rb['Réalisé (FCFA)']):,.0f}".replace(",", " "), border=1, align="R")
+            pdf_exec.cell(35, 6, f"{float(rb['Écart (FCFA)']):,.0f}".replace(",", " "), border=1, align="R", ln=True)
+        pdf_exec.ln(5)
+
+        pdf_exec.set_font("Helvetica", "B", 11)
+        pdf_exec.cell(0, 7, nettoyer_texte_pdf("3. ANALYSE & RECOMMANDATIONS DE LA DIRECTION FINANCIERE"), ln=True, fill=True)
+        pdf_exec.ln(2)
+        pdf_exec.set_font("Helvetica", "", 9.5)
+        pdf_exec.multi_cell(0, 5.5, nettoyer_texte_pdf(obs_daf))
+
+        st.download_button("📄 Télécharger la Note de Synthèse Direction (PDF)", data=bytes(pdf_exec.output()), file_name=f"Reporting_Direction_{datetime.now().strftime('%Y%m%d')}.pdf", mime="application/pdf", type="primary")
