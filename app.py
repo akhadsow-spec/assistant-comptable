@@ -49,7 +49,7 @@ st.markdown("""
 # ==============================================================================
 # 1. BOUCLIER CYBERSÉCURITÉ & AUTHENTIFICATION
 # ==============================================================================
-MOT_DE_PASSE_ACCES = st.secrets["MOT_DE_PASSE"] if "MOT_DE_PASSE" in st.secrets else "SYSCOHADA2026"
+MOT_DE_PASSE_ACCES = st.secrets["MOT_DE_PASSE"]
 
 for k, v in [("authentifie", False), ("tentatives_echec", 0), ("blocage_jusqua", 0.0), ("derniere_activite", time.time()), ("audit_securite", [])]:
     if k not in st.session_state:
