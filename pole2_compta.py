@@ -159,7 +159,7 @@ def afficher(ctx):
     nettoyer_texte_pdf = ctx["nettoyer_texte_pdf"]
     enregistrer_operation_comptable = ctx["enregistrer_operation_comptable"]
     creer_titre_ouvert = ctx["creer_titre_ouvert"]
-    detecter_identite_document = ctx["detecter_identite_document"]
+    detecter_identite_document = ctx.get("detecter_identite_document")
 
     if "fichiers_auto_comptabilises" not in st.session_state:
         st.session_state["fichiers_auto_comptabilises"] = set()
@@ -193,7 +193,7 @@ def afficher(ctx):
             nouveaux_a_compta = []
             for f_item in fichiers_lot:
                 res_doc = analyser_document_comptable_ia(f_item, dos.get("raison_sociale", ""), nettoyer_montant)
-                if res_doc["Texte_Brut"]:
+                if res_doc["Texte_Brut"] and callable(detecter_identite_document):
                     detecter_identite_document(res_doc["Texte_Brut"], f_item.name)
                 resultats_lot.append({k: v for k, v in res_doc.items() if k != "Texte_Brut"})
 
