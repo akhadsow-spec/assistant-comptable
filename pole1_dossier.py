@@ -1,12 +1,418 @@
 import streamlit as st
 import pandas as pd
+import io
 from datetime import datetime
+from fpdf import FPDF
+from openpyxl.styles import Font, PatternFill, Alignment, Border, Side
+
+
+def fmt_fcfa(val):
+    return f"{val:,.0f} FCFA".replace(",", " ")
+
+
+def construire_etats_financiers_syscohada(jc_df):
+    soldes_d = {}
+    soldes_c = {}
+    if not jc_df.empty:
+        grp = jc_df.groupby("Compte", as_index=False).agg({"Debit": "sum", "Credit": "sum"})
+        for _, r in grp.iterrows():
+            cpt = str(r["Compte"]).strip()
+            if not cpt or not cpt[0].isdigit():
+                continue
+            diff = float(r["Debit"]) - float(r["Credit"])
+            if diff > 0:
+                soldes_d[cpt] = diff
+            elif diff < 0:
+                soldes_c[cpt] = abs(diff)
+
+    def sum_deb(prefixes):
+        return sum(v for k, v in soldes_d.items() if k.startswith(prefixes))
+
+    def sum_cred(prefixes):
+        return sum(v for k, v in soldes_c.items() if k.startswith(prefixes))
+
+    # --- COMPTE DE RÉSULTAT SYSCOHADA ---
+    ventes_march = sum_cred(("701",))
+    achats_march = sum_deb(("601", "6031"))
+    marge_comm = ventes_march - achats_march
+
+    prod_vendue = sum_cred(("702", "703", "704", "705", "706"))
+    autres_prod_exp = sum_cred(("707", "71", "72", "73", "75", "78"))
+    chiffre_affaires = ventes_march + prod_vendue + sum_cred(("707",))
+
+    achats_mat_fourn = sum_deb(("602", "6032", "6033", "604", "605", "608"))
+    transports = sum_deb(("61",))
+    services_ext = sum_deb(("62", "63"))
+    impots_taxes = sum_deb(("64",))
+    autres_charges = sum_deb(("65",))
+
+    valeur_ajoutee = (marge_comm + prod_vendue + autres_prod_exp) - (
+        achats_mat_fourn + transports + services_ext + impots_taxes + autres_charges
+    )
+    charges_personnel = sum_deb(("66",))
+    ebe = valeur_ajoutee - charges_personnel
+
+    reprises_prov = sum_cred(("791", "798", "799"))
+    dotations_amort = sum_deb(("681", "691"))
+    resultat_exploitation = ebe + reprises_prov - dotations_amort
+
+    revenus_fin = sum_cred(("77", "797"))
+    frais_fin = sum_deb(("67", "697"))
+    resultat_financier = revenus_fin - frais_fin
+    rao = resultat_exploitation + resultat_financier
+
+    prod_hao = sum_cred(("82", "84", "86", "88"))
+    charges_hao = sum_deb(("81", "83", "85"))
+    rhao = prod_hao - charges_hao
+
+    impots_resultat = sum_deb(("89",))
+    resultat_net = rao + rhao - impots_resultat
+
+    # --- BILAN ACTIF ---
+    immo_incorp_brut = sum_deb(("21",))
+    immo_incorp_amort = sum_cred(("281", "291"))
+    immo_corp_brut = sum_deb(("22", "23", "24"))
+    immo_corp_amort = sum_cred(("282", "283", "284", "292", "293", "294"))
+    immo_fin_brut = sum_deb(("25", "26", "27"))
+    immo_fin_amort = sum_cred(("295", "296", "297"))
+
+    actif_immo_brut = immo_incorp_brut + immo_corp_brut + immo_fin_brut
+    actif_immo_amort = immo_incorp_amort + immo_corp_amort + immo_fin_amort
+    actif_immo_net = actif_immo_brut - actif_immo_amort
+
+    stocks_brut = sum_deb(("3",))
+    stocks_deprec = sum_cred(("39",))
+    stocks_net = stocks_brut - stocks_deprec
+
+    clients_brut = sum_deb(("41",))
+    clients_deprec = sum_cred(("491",))
+    clients_net = clients_brut - clients_deprec
+
+    autres_creances = sum_deb(("409", "42", "43", "44", "45", "46", "47", "48"))
+    actif_circulant_net = stocks_net + clients_net + autres_creances
+
+    banques_etab = sum_deb(("51", "52", "53", "54"))
+    caisse_esp = sum_deb(("57", "58"))
+    tresorerie_actif = banques_etab + caisse_esp
+
+    total_actif_net = actif_immo_net + actif_circulant_net + tresorerie_actif
+
+    # --- BILAN PASSIF ---
+    capital = sum_cred(("101", "102", "103", "104")) - sum_deb(("109",))
+    reserves_report = sum_cred(("11", "12")) - sum_deb(("12",))
+    subventions_prov_reg = sum_cred(("14", "15"))
+    capitaux_propres = capital + reserves_report + subventions_prov_reg + resultat_net
+
+    emprunts_dettes_fin = sum_cred(("16", "17", "18"))
+    provisions_risques = sum_cred(("19",))
+    ressources_stables = capitaux_propres + emprunts_dettes_fin + provisions_risques
+
+    fournisseurs_dettes = sum_cred(("401", "402", "404", "408"))
+    dettes_fisc_soc = sum_cred(("42", "43", "44"))
+    autres_dettes_circ = sum_cred(("419", "45", "46", "47", "48", "499"))
+    passif_circulant = fournisseurs_dettes + dettes_fisc_soc + autres_dettes_circ
+
+    tresorerie_passif = sum_cred(("52", "56", "57"))
+    total_passif = ressources_stables + passif_circulant + tresorerie_passif
+
+    # --- TABLEAU DES FLUX DE TRÉSORERIE (TFT SIMPLIFIÉ) ---
+    cafg = resultat_net + dotations_amort - reprises_prov
+    bfr_total = actif_circulant_net - passif_circulant
+    flux_activite = cafg - bfr_total
+    flux_investissement = -actif_immo_brut
+    flux_financement = max(0.0, capital) + emprunts_dettes_fin
+    tresorerie_nette = tresorerie_actif - tresorerie_passif
+
+    bilan_actif_rows = [
+        ["ACTIF IMMOBILISÉ", "", "", ""],
+        ["Immobilisations incorporelles (21)", immo_incorp_brut, immo_incorp_amort, immo_incorp_brut - immo_incorp_amort],
+        ["Immobilisations corporelles (22 à 24)", immo_corp_brut, immo_corp_amort, immo_corp_brut - immo_corp_amort],
+        ["Immobilisations financières (25 à 27)", immo_fin_brut, immo_fin_amort, immo_fin_brut - immo_fin_amort],
+        ["TOTAL ACTIF IMMOBILISÉ (I)", actif_immo_brut, actif_immo_amort, actif_immo_net],
+        ["ACTIF CIRCULANT", "", "", ""],
+        ["Stocks et en-cours (Classe 3)", stocks_brut, stocks_deprec, stocks_net],
+        ["Clients et comptes rattachés (41)", clients_brut, clients_deprec, clients_net],
+        ["Autres créances & régularisations (409, 42-48)", autres_creances, 0.0, autres_creances],
+        ["TOTAL ACTIF CIRCULANT (II)", stocks_brut + clients_brut + autres_creances, stocks_deprec + clients_deprec, actif_circulant_net],
+        ["TRÉSORERIE - ACTIF", "", "", ""],
+        ["Banques, chèques postaux & assimilés (51-54)", banques_etab, 0.0, banques_etab],
+        ["Caisse & régies d'avances (57-58)", caisse_esp, 0.0, caisse_esp],
+        ["TOTAL TRÉSORERIE - ACTIF (III)", tresorerie_actif, 0.0, tresorerie_actif],
+        ["TOTAL GÉNÉRAL ACTIF (I + II + III)", actif_immo_brut + stocks_brut + clients_brut + autres_creances + tresorerie_actif, actif_immo_amort + stocks_deprec + clients_deprec, total_actif_net]
+    ]
+
+    bilan_passif_rows = [
+        ["CAPITAUX PROPRES ET RESSOURCES ASSIMILÉES", ""],
+        ["Capital social / personnel (10)", capital],
+        ["Réserves et Report à nouveau (11, 12)", reserves_report],
+        ["Résultat net de l'exercice (13)", resultat_net],
+        ["Subventions & provisions réglementées (14, 15)", subventions_prov_reg],
+        ["TOTAL CAPITAUX PROPRES (I)", capitaux_propres],
+        ["DETTES FINANCIÈRES ET RESSOURCES ASSIMILÉES", ""],
+        ["Emprunts et dettes financières (16 à 18)", emprunts_dettes_fin],
+        ["Provisions financières pour risques et charges (19)", provisions_risques],
+        ["TOTAL RESSOURCES STABLES (I + II)", ressources_stables],
+        ["PASSIF CIRCULANT", ""],
+        ["Fournisseurs et comptes rattachés (401-408)", fournisseurs_dettes],
+        ["Dettes fiscales et sociales (42, 43, 44)", dettes_fisc_soc],
+        ["Autres dettes & clients créditeurs (419, 45-48)", autres_dettes_circ],
+        ["TOTAL PASSIF CIRCULANT (III)", passif_circulant],
+        ["TRÉSORERIE - PASSIF", ""],
+        ["Banques, crédits de trésorerie & découverts (52/56)", tresorerie_passif],
+        ["TOTAL GÉNÉRAL PASSIF (I + II + III + IV)", total_passif]
+    ]
+
+    compte_resultat_rows = [
+        ["Ventes de marchandises (701)", ventes_march],
+        ["Achats de marchandises & variation stocks (601, 6031)", -achats_march],
+        ["MARGE COMMERCIALE (A)", marge_comm],
+        ["Production vendue & prestations (702 à 706)", prod_vendue],
+        ["Autres produits d'exploitation (707, 71-75, 78)", autres_prod_exp],
+        ["Achats de matières, fournitures & transports (602-608, 61)", -(achats_mat_fourn + transports)],
+        ["Services extérieurs & impôts/taxes (62, 63, 64, 65)", -(services_ext + impots_taxes + autres_charges)],
+        ["VALEUR AJOUTÉE (VA)", valeur_ajoutee],
+        ["Charges de personnel (66)", -charges_personnel],
+        ["EXCÉDENT BRUT D'EXPLOITATION (EBE)", ebe],
+        ["Reprises d'amortissements et provisions (79)", reprises_prov],
+        ["Dotations aux amortissements et provisions (68, 69)", -dotations_amort],
+        ["RÉSULTAT D'EXPLOITATION (RE)", resultat_exploitation],
+        ["Revenus financiers (77)", revenus_fin],
+        ["Frais financiers et charges assimilées (67)", -frais_fin],
+        ["RÉSULTAT FINANCIER (RF)", resultat_financier],
+        ["RÉSULTAT DES ACTIVITÉS ORDINAIRES (RAO)", rao],
+        ["Résultat Hors Activités Ordinaires (RHAO)", rhao],
+        ["Impôts sur le résultat (89)", -impots_resultat],
+        ["RÉSULTAT NET DE L'EXERCICE", resultat_net]
+    ]
+
+    tft_rows = [
+        ["Capacité d'Autofinancement Globale (CAFG)", cafg],
+        ["Variation / Niveau du Besoin en Fonds de Roulement (BFR)", -bfr_total],
+        ["Flux de trésorerie provenant des activités opérationnelles (A)", flux_activite],
+        ["Flux de trésorerie provenant des activités d'investissement (B)", flux_investissement],
+        ["Flux de trésorerie provenant des activités de financement (C)", flux_financement],
+        ["TRÉSORERIE NETTE DE CLÔTURE (Actif - Passif)", tresorerie_nette]
+    ]
+
+    return {
+        "bilan_actif": bilan_actif_rows,
+        "bilan_passif": bilan_passif_rows,
+        "compte_resultat": compte_resultat_rows,
+        "tft": tft_rows,
+        "tot_actif": total_actif_net,
+        "tot_passif": total_passif,
+        "resultat_net": resultat_net,
+        "chiffre_affaires": chiffre_affaires,
+        "cafg": cafg,
+        "tresorerie_nette": tresorerie_nette
+    }
+
+
+def exporter_etats_syscohada_excel(dos, etats):
+    buf = io.BytesIO()
+    with pd.ExcelWriter(buf, engine="openpyxl") as writer:
+        if "Sheet" in writer.book.sheetnames:
+            del writer.book["Sheet"]
+
+        fill_hdr = PatternFill(start_color="0F2537", end_color="0F2537", fill_type="solid")
+        fill_sub = PatternFill(start_color="D9E1F2", end_color="D9E1F2", fill_type="solid")
+        font_hdr = Font(name="Calibri", size=11, bold=True, color="FFFFFF")
+        font_sub = Font(name="Calibri", size=10, bold=True, color="0F2537")
+        thin = Side(border_style="thin", color="BFBFBF")
+        med = Side(border_style="medium", color="0F2537")
+        b_cell = Border(left=thin, right=thin, top=thin, bottom=thin)
+        b_tot = Border(left=thin, right=thin, top=med, bottom=med)
+        fmt_xof = '#,##0 "FCFA"'
+
+        ws_a = writer.book.create_sheet(title="1_Bilan_Actif_SYSCOHADA")
+        ws_a.merge_cells("A1:D1")
+        ws_a["A1"] = f"BILAN ACTIF SYSCOHADA - {dos['raison_sociale']} (Exercice {dos['exercice']})"
+        ws_a["A1"].font = font_hdr
+        ws_a["A1"].fill = fill_hdr
+        ws_a["A1"].alignment = Alignment(horizontal="center")
+        ws_a.append(["Rubriques de l'Actif", "Brut (FCFA)", "Amort. / Deprec.", "Net (FCFA)"])
+        for c in range(1, 5):
+            ws_a.cell(2, c).font = font_hdr
+            ws_a.cell(2, c).fill = fill_hdr
+        for r_a in etats["bilan_actif"]:
+            ws_a.append(r_a)
+            mr = ws_a.max_row
+            is_tot = str(r_a[0]).startswith("TOTAL") or r_a[1] == ""
+            for c in range(1, 5):
+                cell = ws_a.cell(mr, c)
+                cell.border = b_tot if str(r_a[0]).startswith("TOTAL") else b_cell
+                if is_tot:
+                    cell.font = font_sub
+                    cell.fill = fill_sub
+                if c >= 2 and isinstance(r_a[c - 1], (int, float)):
+                    cell.number_format = fmt_xof
+        ws_a.column_dimensions["A"].width = 48
+        for col_l in ["B", "C", "D"]:
+            ws_a.column_dimensions[col_l].width = 22
+
+        ws_p = writer.book.create_sheet(title="2_Bilan_Passif_SYSCOHADA")
+        ws_p.merge_cells("A1:B1")
+        ws_p["A1"] = f"BILAN PASSIF SYSCOHADA - {dos['raison_sociale']} (Exercice {dos['exercice']})"
+        ws_p["A1"].font = font_hdr
+        ws_p["A1"].fill = fill_hdr
+        ws_p["A1"].alignment = Alignment(horizontal="center")
+        ws_p.append(["Rubriques du Passif", "Net (FCFA)"])
+        for c in range(1, 3):
+            ws_p.cell(2, c).font = font_hdr
+            ws_p.cell(2, c).fill = fill_hdr
+        for r_p in etats["bilan_passif"]:
+            ws_p.append(r_p)
+            mr = ws_p.max_row
+            is_tot = str(r_p[0]).startswith("TOTAL") or r_p[1] == ""
+            for c in range(1, 3):
+                cell = ws_p.cell(mr, c)
+                cell.border = b_tot if str(r_p[0]).startswith("TOTAL") else b_cell
+                if is_tot:
+                    cell.font = font_sub
+                    cell.fill = fill_sub
+                if c == 2 and isinstance(r_p[1], (int, float)):
+                    cell.number_format = fmt_xof
+        ws_p.column_dimensions["A"].width = 52
+        ws_p.column_dimensions["B"].width = 24
+
+        ws_r = writer.book.create_sheet(title="3_Compte_Resultat")
+        ws_r.merge_cells("A1:B1")
+        ws_r["A1"] = f"COMPTE DE RESULTAT SYSCOHADA - {dos['raison_sociale']} (Exercice {dos['exercice']})"
+        ws_r["A1"].font = font_hdr
+        ws_r["A1"].fill = fill_hdr
+        ws_r["A1"].alignment = Alignment(horizontal="center")
+        ws_r.append(["Libelles des Produits, Charges & Soldes", "Montant (FCFA)"])
+        for c in range(1, 3):
+            ws_r.cell(2, c).font = font_hdr
+            ws_r.cell(2, c).fill = fill_hdr
+        for r_c in etats["compte_resultat"]:
+            ws_r.append(r_c)
+            mr = ws_r.max_row
+            is_solde = str(r_c[0]).isupper()
+            for c in range(1, 3):
+                cell = ws_r.cell(mr, c)
+                cell.border = b_tot if is_solde else b_cell
+                if is_solde:
+                    cell.font = font_sub
+                    cell.fill = fill_sub
+                if c == 2:
+                    cell.number_format = fmt_xof
+        ws_r.column_dimensions["A"].width = 56
+        ws_r.column_dimensions["B"].width = 24
+
+        ws_t = writer.book.create_sheet(title="4_Flux_Tresorerie_TFT")
+        ws_t.merge_cells("A1:B1")
+        ws_t["A1"] = f"TABLEAU DES FLUX DE TRESORERIE (TFT) - {dos['raison_sociale']}"
+        ws_t["A1"].font = font_hdr
+        ws_t["A1"].fill = fill_hdr
+        ws_t.append(["Rubriques de Flux", "Montant (FCFA)"])
+        for r_t in etats["tft"]:
+            ws_t.append(r_t)
+            mr = ws_t.max_row
+            ws_t.cell(mr, 2).number_format = fmt_xof
+            for c in range(1, 3):
+                ws_t.cell(mr, c).border = b_cell
+        ws_t.column_dimensions["A"].width = 56
+        ws_t.column_dimensions["B"].width = 24
+
+    return buf.getvalue()
+
+
+def exporter_etats_syscohada_pdf(dos, etats, nettoyer_texte_pdf):
+    pdf = FPDF()
+    pdf.set_auto_page_break(auto=True, margin=14)
+    pdf.add_page()
+
+    pdf.set_fill_color(15, 37, 55)
+    pdf.rect(10, 10, 190, 20, "F")
+    pdf.set_xy(14, 13)
+    pdf.set_font("Helvetica", "B", 12)
+    pdf.set_text_color(255, 255, 255)
+    pdf.cell(0, 6, nettoyer_texte_pdf(f"ETATS FINANCIERS ANNUELS SYSCOHADA - {dos['raison_sociale'].upper()}"), ln=True)
+    pdf.set_x(14)
+    pdf.set_font("Helvetica", "", 9)
+    pdf.set_text_color(212, 172, 13)
+    pdf.cell(0, 5, nettoyer_texte_pdf(f"Exercice : {dos['exercice']} | NINEA/NCC : {dos.get('identifiant_fiscal') or 'En cours'} | Edite le {datetime.now().strftime('%d/%m/%Y')}"), ln=True)
+
+    pdf.ln(6)
+    pdf.set_font("Helvetica", "B", 10.5)
+    pdf.set_text_color(15, 37, 55)
+    pdf.cell(0, 7, nettoyer_texte_pdf("1. BILAN ACTIF (EN FCFA)"), ln=True)
+    pdf.set_font("Helvetica", "B", 8.5)
+    pdf.set_fill_color(27, 79, 114)
+    pdf.set_text_color(255, 255, 255)
+    pdf.cell(85, 6, "Rubrique", border=1, fill=True)
+    pdf.cell(35, 6, "Brut", border=1, fill=True, align="R")
+    pdf.cell(35, 6, "Amort./Deprec.", border=1, fill=True, align="R")
+    pdf.cell(35, 6, "Net", border=1, fill=True, align="R")
+    pdf.ln()
+    pdf.set_text_color(20, 20, 20)
+    for r in etats["bilan_actif"]:
+        is_b = str(r[0]).startswith("TOTAL") or r[1] == ""
+        pdf.set_font("Helvetica", "B" if is_b else "", 8.5)
+        pdf.cell(85, 5.5, nettoyer_texte_pdf(str(r[0])), border=1)
+        for idx_c in range(1, 4):
+            val_s = f"{r[idx_c]:,.0f}".replace(",", " ") if isinstance(r[idx_c], (int, float)) else ""
+            pdf.cell(35, 5.5, val_s, border=1, align="R")
+        pdf.ln()
+
+    pdf.ln(4)
+    pdf.set_font("Helvetica", "B", 10.5)
+    pdf.set_text_color(15, 37, 55)
+    pdf.cell(0, 7, nettoyer_texte_pdf("2. BILAN PASSIF (EN FCFA)"), ln=True)
+    pdf.set_font("Helvetica", "B", 8.5)
+    pdf.set_fill_color(27, 79, 114)
+    pdf.set_text_color(255, 255, 255)
+    pdf.cell(140, 6, "Rubrique", border=1, fill=True)
+    pdf.cell(50, 6, "Net (FCFA)", border=1, fill=True, align="R")
+    pdf.ln()
+    pdf.set_text_color(20, 20, 20)
+    for r in etats["bilan_passif"]:
+        is_b = str(r[0]).startswith("TOTAL") or r[1] == ""
+        pdf.set_font("Helvetica", "B" if is_b else "", 8.5)
+        pdf.cell(140, 5.5, nettoyer_texte_pdf(str(r[0])), border=1)
+        val_s = f"{r[1]:,.0f}".replace(",", " ") if isinstance(r[1], (int, float)) else ""
+        pdf.cell(50, 5.5, val_s, border=1, align="R")
+        pdf.ln()
+
+    pdf.add_page()
+    pdf.set_font("Helvetica", "B", 10.5)
+    pdf.set_text_color(15, 37, 55)
+    pdf.cell(0, 7, nettoyer_texte_pdf("3. COMPTE DE RESULTAT EN CASCADE (EN FCFA)"), ln=True)
+    pdf.set_font("Helvetica", "B", 8.5)
+    pdf.set_fill_color(27, 79, 114)
+    pdf.set_text_color(255, 255, 255)
+    pdf.cell(140, 6, "Soldes Intermediaires & Postes", border=1, fill=True)
+    pdf.cell(50, 6, "Montant (FCFA)", border=1, fill=True, align="R")
+    pdf.ln()
+    pdf.set_text_color(20, 20, 20)
+    for r in etats["compte_resultat"]:
+        is_b = str(r[0]).isupper()
+        pdf.set_font("Helvetica", "B" if is_b else "", 8.5)
+        pdf.cell(140, 5.5, nettoyer_texte_pdf(str(r[0])), border=1)
+        pdf.cell(50, 5.5, f"{r[1]:,.0f}".replace(",", " "), border=1, align="R")
+        pdf.ln()
+
+    pdf.ln(5)
+    pdf.set_font("Helvetica", "B", 10.5)
+    pdf.set_text_color(15, 37, 55)
+    pdf.cell(0, 7, nettoyer_texte_pdf("4. TABLEAU DES FLUX DE TRESORERIE (TFT)"), ln=True)
+    pdf.set_text_color(20, 20, 20)
+    for r in etats["tft"]:
+        pdf.set_font("Helvetica", "B" if "TRESORERIE" in nettoyer_texte_pdf(str(r[0])) else "", 8.5)
+        pdf.cell(140, 5.5, nettoyer_texte_pdf(str(r[0])), border=1)
+        pdf.cell(50, 5.5, f"{r[1]:,.0f}".replace(",", " "), border=1, align="R")
+        pdf.ln()
+
+    return bytes(pdf.output())
+
 
 def afficher(ctx):
     dos = ctx["dos"]
     lire_un_fichier = ctx["lire_un_fichier"]
     trouver_index_colonne = ctx["trouver_index_colonne"]
     nettoyer_montant = ctx["nettoyer_montant"]
+    nettoyer_texte_pdf = ctx["nettoyer_texte_pdf"]
     enregistrer_operation_comptable = ctx["enregistrer_operation_comptable"]
     creer_titre_ouvert = ctx["creer_titre_ouvert"]
 
@@ -24,10 +430,11 @@ def afficher(ctx):
             "10. Sauvegarde Dossier (.xlsx) & Note de Synthèse Direction (PDF)": False
         }
 
-    sp1_1, sp1_2, sp1_3 = st.tabs([
+    sp1_1, sp1_2, sp1_3, sp1_4 = st.tabs([
         "🚀 1.1 Ouverture / Reprise Exercice",
         "📒 1.2 Journal Central & Balance Générale",
-        "✅ 1.3 Checklist Contrôle Mensuel (10 pts)"
+        "✅ 1.3 Checklist Contrôle Mensuel (10 pts)",
+        "📑 1.4 États Financiers Officiels SYSCOHADA (Bilan & Résultat)"
     ])
 
     with sp1_1:
@@ -53,8 +460,8 @@ def afficher(ctx):
                 tot_dettes_init = val_fourn + val_emprunt
                 capital_calcule = tot_actif_init - tot_dettes_init
 
-                st.metric("Total Actif Inventorié", f"{tot_actif_init:,.0f} FCFA".replace(",", " "))
-                st.metric("Capital Initial Calculé (Actif - Dettes)", f"{capital_calcule:,.0f} FCFA".replace(",", " "))
+                st.metric("Total Actif Inventorié", fmt_fcfa(tot_actif_init))
+                st.metric("Capital Initial Calculé (Actif - Dettes)", fmt_fcfa(capital_calcule))
 
             if st.button("✅ Générer l'Écriture d'Ouverture (Journal AN)", type="primary", key="btn_gen_init"):
                 if tot_actif_init <= 0:
@@ -132,9 +539,9 @@ def afficher(ctx):
             tot_d_jc = jc_view["Debit"].sum()
             tot_c_jc = jc_view["Credit"].sum()
             m1, m2, m3 = st.columns(3)
-            m1.metric("Total Débit Affiché", f"{tot_d_jc:,.0f} FCFA".replace(",", " "))
-            m2.metric("Total Crédit Affiché", f"{tot_c_jc:,.0f} FCFA".replace(",", " "))
-            m3.metric("Contrôle Équilibre (Écart)", f"{(tot_d_jc - tot_c_jc):,.0f} FCFA".replace(",", " "))
+            m1.metric("Total Débit Affiché", fmt_fcfa(tot_d_jc))
+            m2.metric("Total Crédit Affiché", fmt_fcfa(tot_c_jc))
+            m3.metric("Contrôle Équilibre (Écart)", fmt_fcfa(tot_d_jc - tot_c_jc))
 
             t_jc, t_bg = st.tabs(["📜 Journal Général Central", "⚖️ Balance Générale SYSCOHADA"])
             with t_jc:
@@ -157,3 +564,65 @@ def afficher(ctx):
                 nb_ok_chk += 1
         st.progress(nb_ok_chk / 10.0)
         st.info(f"Progression de la clôture mensuelle : **{nb_ok_chk} / 10 contrôles validés**.")
+
+    with sp1_4:
+        st.subheader(f"📑 Liasse & États Financiers Officiels SYSCOHADA Révisé — {dos['raison_sociale']} ({dos['exercice']})")
+        jc_etats = st.session_state["journal_central"]
+        if jc_etats.empty:
+            st.info("Saisissez des écritures ou importez une balance (en Pôle 1.1 ou Pôle 5.1) pour générer automatiquement le Bilan Actif/Passif, le Compte de Résultat et le Tableau des Flux de Trésorerie.")
+        else:
+            etats = construire_etats_financiers_syscohada(jc_etats)
+            ecart_bilan = etats["tot_actif"] - etats["tot_passif"]
+
+            if abs(ecart_bilan) < 1:
+                st.success(f"✅ **ÉQUILIBRE BILANTIEL PARFAIT (Actif Net = Passif Net = {fmt_fcfa(etats['tot_actif'])})** — États prêts pour présentation bancaire et fiscale.")
+            else:
+                st.error(f"⚠️ **Déséquilibre Bilan détecté : {fmt_fcfa(ecart_bilan)}** — Vérifiez l'équilibre Débit = Crédit dans le Journal Central.")
+
+            ek1, ek2, ek3, ek4 = st.columns(4)
+            ek1.metric("Total Bilan (Actif / Passif)", fmt_fcfa(etats["tot_actif"]))
+            ek2.metric("Chiffre d'Affaires", fmt_fcfa(etats["chiffre_affaires"]))
+            ek3.metric("Résultat Net (Compte 13)", fmt_fcfa(etats["resultat_net"]))
+            ek4.metric("Capacité Autofin. (CAFG)", fmt_fcfa(etats["cafg"]))
+
+            tab_act, tab_pas, tab_res, tab_tft = st.tabs([
+                "🏛️ Bilan Actif",
+                "🏦 Bilan Passif",
+                "📊 Compte de Résultat",
+                "💧 Tableau Flux Trésorerie (TFT)"
+            ])
+
+            with tab_act:
+                df_a_show = pd.DataFrame(etats["bilan_actif"], columns=["Rubriques de l'Actif", "Brut", "Amort. / Dépréc.", "Net"])
+                st.dataframe(df_a_show, use_container_width=True)
+            with tab_pas:
+                df_p_show = pd.DataFrame(etats["bilan_passif"], columns=["Rubriques du Passif", "Net"])
+                st.dataframe(df_p_show, use_container_width=True)
+            with tab_res:
+                df_r_show = pd.DataFrame(etats["compte_resultat"], columns=["Soldes Intermédiaires & Postes", "Montant (FCFA)"])
+                st.dataframe(df_r_show, use_container_width=True)
+            with tab_tft:
+                df_t_show = pd.DataFrame(etats["tft"], columns=["Flux de Trésorerie SYSCOHADA", "Montant (FCFA)"])
+                st.dataframe(df_t_show, use_container_width=True)
+
+            ex_b1, ex_b2 = st.columns(2)
+            with ex_b1:
+                xl_etats_bytes = exporter_etats_syscohada_excel(dos, etats)
+                st.download_button(
+                    label="📥 Télécharger la Liasse Complète SYSCOHADA (.xlsx)",
+                    data=xl_etats_bytes,
+                    file_name=f"Etats_Financiers_SYSCOHADA_{dos['raison_sociale'].replace(' ', '_')}_{dos['exercice']}.xlsx",
+                    mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                    type="primary",
+                    key="dl_xl_etats_syscohada"
+                )
+            with ex_b2:
+                pdf_etats_bytes = exporter_etats_syscohada_pdf(dos, etats, nettoyer_texte_pdf)
+                st.download_button(
+                    label="📄 Télécharger les États Financiers Officiels (PDF)",
+                    data=pdf_etats_bytes,
+                    file_name=f"Etats_Financiers_SYSCOHADA_{dos['raison_sociale'].replace(' ', '_')}_{dos['exercice']}.pdf",
+                    mime="application/pdf",
+                    type="primary",
+                    key="dl_pdf_etats_syscohada"
+                )

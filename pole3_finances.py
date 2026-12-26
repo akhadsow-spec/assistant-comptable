@@ -13,10 +13,11 @@ def afficher(ctx):
     convertir_date_propre = ctx["convertir_date_propre"]
     enregistrer_operation_comptable = ctx["enregistrer_operation_comptable"]
 
-    sp3_1, sp3_2, sp3_3 = st.tabs([
+    sp3_1, sp3_2, sp3_3, sp3_4 = st.tabs([
         "💳 3.1 Règlements, Encaissements & Frais Financiers",
         "🏦 3.2 Rapprochement Bancaire Officiel (Modèle DAF)",
-        "📊 3.3 Position Multi-Banques & Cautions"
+        "📊 3.3 Position Multi-Banques & Cautions",
+        "📅 3.4 Plan de Trésorerie Prévisionnel (30/60/90j)"
     ])
 
     with sp3_1:
@@ -268,3 +269,50 @@ def afficher(ctx):
         bc1.metric("💰 Trésorerie Consolidée", f"{df_bc_edit['Solde Disponible (FCFA)'].fillna(0).sum():,.0f} FCFA".replace(",", " "))
         bc2.metric("📑 Cautions Soumission", f"{df_bc_edit['Cautions Soumission (FCFA)'].fillna(0).sum():,.0f} FCFA".replace(",", " "))
         bc3.metric("🛡️ Cautions Bonne Exécution", f"{df_bc_edit['Cautions Bonne Exécution (FCFA)'].fillna(0).sum():,.0f} FCFA".replace(",", " "))
+    with sp3_4:
+        st.subheader("📅 Plan de Trésorerie Prévisionnel à 90 Jours & Détection d'Impasse")
+        jc_tr = st.session_state["journal_central"]
+        t_ouv_tr = st.session_state["titres_ouverts"]
+
+        treso_depart = 0.0
+        if not jc_tr.empty:
+            mask_tr = jc_tr["Compte"].astype(str).str.startswith(("51", "52", "53", "54", "57", "58"))
+            treso_depart = float(jc_tr.loc[mask_tr, "Debit"].sum() - jc_tr.loc[mask_tr, "Credit"].sum())
+
+        creances_411 = float(t_ouv_tr[(t_ouv_tr["Type"] == "Client (411)") & (t_ouv_tr["Reste_A_Payer"] > 0)]["Reste_A_Payer"].sum()) if not t_ouv_tr.empty else 0.0
+        dettes_401 = float(t_ouv_tr[(t_ouv_tr["Type"] == "Fournisseur (401)") & (t_ouv_tr["Reste_A_Payer"] > 0)]["Reste_A_Payer"].sum()) if not t_ouv_tr.empty else 0.0
+
+        p1, p2, p3 = st.columns(3)
+        with p1:
+            treso_init_sim = st.number_input("Trésorerie initiale (FCFA) :", value=treso_depart, step=100000.0, key="tr_init_90")
+            taux_recouv_30 = st.slider("% Créances clients encaissées sous 30j :", 0, 100, 60, key="rec_30_sl")
+        with p2:
+            charges_fixes_m = st.number_input("Charges fixes mensuelles (Salaires/Loyers) :", min_value=0.0, value=2500000.0, step=100000.0, key="cf_m_90")
+            ventes_prev_m = st.number_input("Encaissements prévus / mois (M2 & M3) :", min_value=0.0, value=4000000.0, step=250000.0, key="vp_m_90")
+        with p3:
+            achats_prev_m = st.number_input("Achats & frais prévus / mois (M2 & M3) :", min_value=0.0, value=2000000.0, step=250000.0, key="ap_m_90")
+
+        enc_m1 = round(creances_411 * (taux_recouv_30 / 100.0), 0)
+        enc_m2 = round(creances_411 * ((100 - taux_recouv_30) / 100.0) + ventes_prev_m, 0)
+        enc_m3 = round(ventes_prev_m * 1.10, 0)
+
+        dec_m1 = round(dettes_401 * 0.70 + charges_fixes_m, 0)
+        dec_m2 = round(dettes_401 * 0.30 + charges_fixes_m + achats_prev_m, 0)
+        dec_m3 = round(charges_fixes_m + achats_prev_m, 0)
+
+        solde_m1 = treso_init_sim + enc_m1 - dec_m1
+        solde_m2 = solde_m1 + enc_m2 - dec_m2
+        solde_m3 = solde_m2 + enc_m3 - dec_m3
+
+        if min(solde_m1, solde_m2, solde_m3) < 0:
+            st.error(f"🚨 **ALERTE IMPASSE DE TRÉSORERIE :** Solde prévisionnel négatif ({min(solde_m1, solde_m2, solde_m3):,.0f} FCFA). Accélérez le recouvrement ou négociez une ligne court terme.".replace(",", " "))
+        else:
+            st.success(f"✅ **Trajectoire de trésorerie positive sur 90 jours** (Point bas : {min(solde_m1, solde_m2, solde_m3):,.0f} FCFA).".replace(",", " "))
+
+        df_plan_tr = pd.DataFrame([
+            {"Horizon": "0 - 30 Jours (Mois 1)", "Solde Début": treso_init_sim, "Encaissements": enc_m1, "Décaissements": dec_m1, "Solde Fin": solde_m1},
+            {"Horizon": "31 - 60 Jours (Mois 2)", "Solde Début": solde_m1, "Encaissements": enc_m2, "Décaissements": dec_m2, "Solde Fin": solde_m2},
+            {"Horizon": "61 - 90 Jours (Mois 3)", "Solde Début": solde_m2, "Encaissements": enc_m3, "Décaissements": dec_m3, "Solde Fin": solde_m3},
+        ])
+        st.dataframe(df_plan_tr, use_container_width=True)
+        st.line_chart(df_plan_tr.set_index("Horizon")[["Solde Fin", "Encaissements", "Décaissements"]])

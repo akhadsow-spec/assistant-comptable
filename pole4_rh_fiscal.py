@@ -1,15 +1,18 @@
 import streamlit as st
 import pandas as pd
 from datetime import datetime
+from fpdf import FPDF
+
 
 def afficher(ctx):
     pays_actif = ctx["pays_actif"]
     enregistrer_operation_comptable = ctx["enregistrer_operation_comptable"]
 
-    sp4_1, sp4_2, sp4_3 = st.tabs([
+    sp4_1, sp4_2, sp4_3, sp4_4 = st.tabs([
         "👥 4.1 Paie & OD Sociales",
         "🏛️ 4.2 Formulaire Officiel DGID (e-Tax) / DGI",
-        "🏥 4.3 Bordereau Unifié CSS / IPRES (DSN) / CNPS"
+        "🏥 4.3 Bordereau Unifié CSS / IPRES (DSN) / CNPS",
+        "🧾 4.4 Bulletin de Paie Individuel (PDF)"
     ])
 
     with sp4_1:
@@ -95,3 +98,74 @@ def afficher(ctx):
         else:
             cnps_tot = round(masse_brut_soc * 0.2275, 0)
             st.metric("Total Cotisations CNPS à reverser (e-CNPS)", f"{cnps_tot:,.0f} FCFA".replace(",", " "))
+
+    with sp4_4:
+        st.subheader(f"🧾 Édition de Bulletin de Paie Individuel Officiel (PDF) — {pays_actif}")
+        dos_rh = ctx["dos"]
+        nettoyer_texte_pdf = ctx["nettoyer_texte_pdf"]
+
+        b1, b2 = st.columns(2)
+        with b1:
+            emp_nom = st.text_input("Nom & Prénom du salarié :", value="DIOP Mamadou", key="bp_nom")
+            emp_poste = st.text_input("Emploi / Qualification :", value="Comptable / Chef de Chantier", key="bp_poste")
+            emp_mat = st.text_input("Matricule / N° IPRES ou CNPS :", value="MAT-001", key="bp_mat")
+            bp_periode = st.text_input("Période de paie :", value=datetime.now().strftime("%m/%Y"), key="bp_per")
+        with b2:
+            sal_base_bp = st.number_input("Salaire de base mensuel (FCFA) :", min_value=0.0, value=350000.0, step=10000.0, key="bp_base")
+            sursalaire_bp = st.number_input("Sursalaire / Primes imposables (FCFA) :", min_value=0.0, value=50000.0, step=5000.0, key="bp_sur")
+            ind_transp_bp = st.number_input("Indemnité de transport exonérée (FCFA) :", min_value=0.0, value=26000.0, step=1000.0, key="bp_tr")
+            ir_trimf_bp = st.number_input("Retenue IR + TRIMF / ITS (FCFA) :", min_value=0.0, value=32000.0, step=1000.0, key="bp_ir")
+
+        brut_imp = sal_base_bp + sursalaire_bp
+        taux_ret_sal = 0.056 if "SN" in pays_actif else 0.063
+        plaf_ret = min(brut_imp, 432000.0) if "SN" in pays_actif else brut_imp
+        ret_retraite = round(plaf_ret * taux_ret_sal, 0)
+        net_a_payer_bp = (brut_imp + ind_transp_bp) - ret_retraite - ir_trimf_bp
+
+        st.metric("💰 SALAIRE NET À PAYER AU SALARIÉ", f"{net_a_payer_bp:,.0f} FCFA".replace(",", " "))
+
+        pdf_bp = FPDF()
+        pdf_bp.add_page()
+        pdf_bp.set_fill_color(15, 37, 55)
+        pdf_bp.rect(10, 10, 190, 18, "F")
+        pdf_bp.set_xy(14, 14)
+        pdf_bp.set_font("Helvetica", "B", 12)
+        pdf_bp.set_text_color(255, 255, 255)
+        pdf_bp.cell(0, 8, nettoyer_texte_pdf(f"BULLETIN DE PAIE - PERIODE {bp_periode}"), ln=True)
+        pdf_bp.ln(6)
+        pdf_bp.set_text_color(20, 20, 20)
+        pdf_bp.set_font("Helvetica", "B", 10)
+        pdf_bp.cell(95, 6, nettoyer_texte_pdf(f"Employeur : {dos_rh['raison_sociale']}"), border=1)
+        pdf_bp.cell(95, 6, nettoyer_texte_pdf(f"Salarie : {emp_nom} ({emp_mat})"), border=1, ln=True)
+        pdf_bp.set_font("Helvetica", "", 9.5)
+        pdf_bp.cell(95, 6, nettoyer_texte_pdf(f"NINEA/NCC : {dos_rh.get('identifiant_fiscal') or 'En cours'}"), border=1)
+        pdf_bp.cell(95, 6, nettoyer_texte_pdf(f"Poste : {emp_poste}"), border=1, ln=True)
+        pdf_bp.ln(5)
+
+        lignes_bp = [
+            ("Salaire de base", f"{sal_base_bp:,.0f}", ""),
+            ("Sursalaire & Primes imposables", f"{sursalaire_bp:,.0f}", ""),
+            ("TOTAL BRUT IMPOSABLE", f"{brut_imp:,.0f}", ""),
+            ("Cotisation Retraite (IPRES 5,6% / CNPS 6,3%)", "", f"{ret_retraite:,.0f}"),
+            ("Impots retenus (IR + TRIMF / ITS)", "", f"{ir_trimf_bp:,.0f}"),
+            ("Indemnite de transport (Non imposable)", f"{ind_transp_bp:,.0f}", ""),
+            ("NET A PAYER (FCFA)", f"{net_a_payer_bp:,.0f}", "")
+        ]
+        pdf_bp.set_font("Helvetica", "B", 9.5)
+        pdf_bp.cell(110, 6, "Rubriques", border=1)
+        pdf_bp.cell(40, 6, "Gains (+)", border=1, align="R")
+        pdf_bp.cell(40, 6, "Retenues (-)", border=1, align="R", ln=True)
+        for rub, g_v, r_v in lignes_bp:
+            pdf_bp.set_font("Helvetica", "B" if rub.isupper() else "", 9.5)
+            pdf_bp.cell(110, 6, nettoyer_texte_pdf(rub), border=1)
+            pdf_bp.cell(40, 6, g_v.replace(",", " "), border=1, align="R")
+            pdf_bp.cell(40, 6, r_v.replace(",", " "), border=1, align="R", ln=True)
+
+        st.download_button(
+            "📥 Télécharger le Bulletin de Paie (PDF)",
+            data=bytes(pdf_bp.output()),
+            file_name=f"Bulletin_Paie_{emp_nom.replace(' ', '_')}_{bp_periode.replace('/', '-')}.pdf",
+            mime="application/pdf",
+            type="primary",
+            key="dl_bp_pdf4"
+        )

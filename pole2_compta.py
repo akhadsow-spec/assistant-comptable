@@ -1,417 +1,382 @@
 import streamlit as st
 import pandas as pd
-import pdfplumber
+import io
+import re
+from datetime import datetime
 from fpdf import FPDF
 from openpyxl.styles import Font, PatternFill, Alignment, Border, Side
-import re
-import io
-from datetime import datetime
+from PIL import Image
 
-def analyser_ninea_fournisseur(ninea_str):
-    s = str(ninea_str).strip().upper()
-    if not s or len(s) < 3:
-        return "NON_IMMATRICULE", "🛑 NINEA absent ou incomplet : Paiement STRICTEMENT EN HORS TAXES (HT) + Retenue BRS 5 % obligatoire.", True
-    suffixe = s[-3:]
-    dernier_chiffre = suffixe[-1] if suffixe[-1].isdigit() else ""
-    if dernier_chiffre == "3":
-        return "REEL_NORMAL", f"✅ Code Fiscal '{suffixe}' (Réel Normal - Assujetti TVA) : Règlement en TTC autorisé.", False
-    elif dernier_chiffre == "2":
-        return "REEL_SIMPLIFIE", f"⚠️ Code Fiscal '{suffixe}' (Réel Simplifié) : Vérifier attestation TVA avant paiement TTC (sinon HT).", True
-    elif dernier_chiffre == "1":
-        return "CGU", f"🛑 Code Fiscal '{suffixe}' (CGU - Non assujetti TVA) : Paiement STRICTEMENT EN HORS TAXES (HT) + Vérifier BRS 5 %.", True
-    return "A_VERIFIER", f"⚠️ Code Fiscal '{suffixe}' : Vérifier statut TVA avant paiement TTC.", True
+try:
+    import pytesseract
+except Exception:
+    pytesseract = None
 
-def sugestion_compte_syscohada(libelle, type_op="Achat"):
-    lib = str(libelle).lower()
-    if type_op == "Achat":
-        if any(k in lib for k in ["senelec", "sodeci", "cie", "sen'eau", "eau", "electricite", "électricité"]): return "605100", "Eau et Électricité"
-        elif any(k in lib for k in ["sonatel", "orange", "free", "expresso", "mtn", "moov", "internet", "telephone"]): return "628100", "Télécommunications"
-        elif any(k in lib for k in ["carburant", "total", "shell", "vivo", "ola", "essence", "gasoil"]): return "604200", "Carburant / Fournitures"
-        elif any(k in lib for k in ["loyer", "bail", "location"]): return "622200", "Locations"
-        elif any(k in lib for k in ["honoraire", "avocat", "notaire", "audit", "conseil", "consultant"]): return "632400", "Honoraires"
-        elif any(k in lib for k in ["assurance", "wafa", "axa", "allianz", "sunu", "salama", "nsia"]): return "625100", "Primes d'assurances"
-        return "601000", "Achats de marchandises / prestations"
-    return "701000", "Ventes de marchandises / prestations"
 
-def generer_pdf_attestation_precompte(nettoyer_texte_pdf, ent_nom, ent_ninea, four_nom, four_ninea, num_fact, dt_fact, mnt_ht, mnt_tva, periode_decl):
-    pdf = FPDF()
-    pdf.add_page()
-    pdf.set_font("Helvetica", "B", 14)
-    pdf.cell(0, 9, nettoyer_texte_pdf("ATTESTATION DE PRECOMPTE DE LA TVA (100 %)"), ln=True, align="C")
-    pdf.set_font("Helvetica", "I", 9.5)
-    pdf.cell(0, 6, nettoyer_texte_pdf("Code General des Impots (CGI) - Retenue de TVA reversee au Tresor Public (DGID)"), ln=True, align="C")
-    pdf.ln(6)
-    pdf.set_font("Helvetica", "B", 10.5)
-    pdf.cell(0, 7, nettoyer_texte_pdf(f"Entreprise Collectrice : {ent_nom} (NINEA : {ent_ninea or 'En cours'})"), ln=True)
-    pdf.cell(0, 7, nettoyer_texte_pdf(f"Fournisseur Precompte : {four_nom} (NINEA : {four_ninea or 'Non communique'})"), ln=True)
-    pdf.ln(4)
-    pdf.set_font("Helvetica", "", 10)
-    mention = f"Certifie avoir retenu a la source la somme de {mnt_tva:,.0f} FCFA de TVA (18 %) sur la facture N.o {num_fact} du {dt_fact} (Periode {periode_decl}) et regle uniquement le montant Hors Taxes de {mnt_ht:,.0f} FCFA.".replace(",", " ")
-    pdf.multi_cell(0, 6, nettoyer_texte_pdf(mention))
-    pdf.ln(10)
-    pdf.cell(0, 6, nettoyer_texte_pdf(f"Fait le {datetime.now().strftime('%d/%m/%Y')} - Cachet & Signature"), ln=True)
-    return bytes(pdf.output())
+def fmt_fcfa(val):
+    return f"{val:,.0f} FCFA".replace(",", " ")
+
 
 def afficher(ctx):
-    pays_actif = ctx["pays_actif"]
     dos = ctx["dos"]
     lire_plusieurs_fichiers = ctx["lire_plusieurs_fichiers"]
     trouver_index_colonne = ctx["trouver_index_colonne"]
     nettoyer_montant = ctx["nettoyer_montant"]
     extraire_solde_automatique = ctx["extraire_solde_automatique"]
-    normaliser_num_facture = ctx["normaliser_num_facture"]
     convertir_date_propre = ctx["convertir_date_propre"]
     nettoyer_texte_pdf = ctx["nettoyer_texte_pdf"]
     enregistrer_operation_comptable = ctx["enregistrer_operation_comptable"]
     creer_titre_ouvert = ctx["creer_titre_ouvert"]
+    detecter_identite_document = ctx["detecter_identite_document"]
 
     sp2_1, sp2_2, sp2_3, sp2_4 = st.tabs([
-        "📸 2.1 Saisie & OCR Intelligent (Précompte NINEA)",
-        "📄 2.2 Facturation Clients & Devis PDF",
-        "🤝 2.3 Audit & Rapprochement Tiers (Modèle DAF)",
-        "🏗️ 2.4 Immobilisations & Amortissements"
+        "🧾 2.1 Saisie, OCR Photo/PDF & Précompte TVA",
+        "📄 2.2 Facturation Client & PDF",
+        "🏗️ 2.3 Immobilisations & Dotations",
+        "🤝 2.4 Rapprochement Tiers (Modèle DAF)"
     ])
 
     with sp2_1:
-        st.subheader("📸 Traitement Universel de Factures (Achat, Vente, Caisse) & Contrôle Fiscal NINEA")
-        col_ocr1, col_ocr2 = st.columns(2)
-        with col_ocr1:
-            type_piece = st.selectbox("Nature de l'opération :", [
-                "🛒 Facture d'Achat / Fournisseur (Journal AC -> 401 + Titre Ouvert)",
-                "💰 Facture de Vente / Client (Journal VE -> 411 + Titre Ouvert)",
-                "💵 Pièce de Caisse / Reçu Espèces (Journal CA -> 57100)"
-            ])
-            fichier_scan = st.file_uploader("Importer la pièce (PDF, Photo JPG/PNG, Excel/CSV)", type=["pdf", "jpg", "jpeg", "png", "xlsx", "csv"], key="scan_piece")
+        st.subheader("🧾 Saisie Comptable Rapide, Scan OCR (PDF / Image) & Contrôle Fiscal NINEA")
+        c_ocr1, c_ocr2 = st.columns([2, 3])
+        texte_extrait = ""
+        with c_ocr1:
+            fichier_scan = st.file_uploader(
+                "Scanner une facture ou reçu (PDF, JPG, PNG) :",
+                type=["pdf", "jpg", "jpeg", "png"],
+                key="scan_piece2"
+            )
+            if fichier_scan is not None:
+                if fichier_scan.name.lower().endswith(".pdf"):
+                    try:
+                        import pdfplumber
+                        with pdfplumber.open(fichier_scan) as pdf_f:
+                            for p_f in pdf_f.pages:
+                                t = p_f.extract_text()
+                                if t:
+                                    texte_extrait += t + "\n"
+                    except Exception:
+                        texte_extrait = ""
+                elif fichier_scan.name.lower().endswith((".jpg", ".jpeg", ".png")) and pytesseract is not None:
+                    try:
+                        img_ocr = Image.open(fichier_scan)
+                        texte_extrait = pytesseract.image_to_string(img_ocr, lang="fra+eng")
+                    except Exception:
+                        texte_extrait = ""
 
-        texte_extrait, montant_ttc_detecte, date_detectee, num_piece_detecte, ninea_detecte = "", 0.0, datetime.now().strftime("%d/%m/%Y"), "FAC-001", ""
-        if fichier_scan:
-            ctx["controler_et_assainir_fichier"](fichier_scan) if "controler_et_assainir_fichier" in ctx else None
-            if fichier_scan.name.lower().endswith('.pdf'):
-                with pdfplumber.open(fichier_scan) as pdf:
-                    for p in pdf.pages:
-                        t = p.extract_text()
-                        if t: texte_extrait += t + "\n"
-            m_dates = re.findall(r'\b(\d{2}[/-]\d{2}[/-]\d{4})\b', texte_extrait)
-            if m_dates: date_detectee = m_dates[0]
-            m_nums = re.findall(r'(?:facture|fac|n°|no|ref)[\s:.-]*([A-Z0-9/-]{3,15})', texte_extrait, re.IGNORECASE)
-            if m_nums: num_piece_detecte = m_nums[0]
-            m_ninea = re.findall(r'\b\d{7,9}\s*[0-2][A-Z][1-3]\b', texte_extrait, re.IGNORECASE)
-            if m_ninea: ninea_detecte = m_ninea[0].upper()
-            tous_mnts = re.findall(r'\b\d{1,3}(?:[\s\xa0.,]\d{3})+(?:[.,]\d{2})?\b', texte_extrait)
-            valeurs_num = [nettoyer_montant(x) for x in tous_mnts if nettoyer_montant(x) > 100]
-            if valeurs_num: montant_ttc_detecte = max(valeurs_num)
-        with col_ocr2:
-            c_date_p = st.text_input("Date de la pièce :", value=date_detectee)
-            c_num_p = st.text_input("N° Pièce / Facture :", value=num_piece_detecte)
-            c_tiers_p = st.text_input("Nom du Fournisseur / Client :", value="Senelec / Fournisseur")
-            ech_jours = st.number_input("Délai de règlement (jours) :", min_value=0, max_value=180, value=30)
+                if texte_extrait:
+                    detecter_identite_document(texte_extrait, fichier_scan.name)
+                    st.text_area("Texte extrait par OCR :", value=texte_extrait[:800], height=130, key="ocr_txt_view")
 
-            sens_ia = "Achat" if "Achat" in type_piece or "Caisse" in type_piece else "Vente"
-            cpt_sugg, lib_cpt_sugg = sugestion_compte_syscohada(c_tiers_p, sens_ia)
-            cpt_imput = st.text_input(f"Compte SYSCOHADA suggéré ({lib_cpt_sugg}) :", value=cpt_sugg)
+        with c_ocr2:
+            nature_op = st.radio("Type de pièce comptable :", [
+                "📥 Facture d'Achat / Frais Fournisseur (Journal AC)",
+                "📤 Facture de Vente / Prestation Client (Journal VE)"
+            ], horizontal=True)
 
-            c_ttc_p = st.number_input("Montant Total Facture (TTC ou Brut FCFA) :", min_value=0.0, value=float(montant_ttc_detecte), step=1000.0)
-            avec_tva = st.checkbox("Facture comportant de la TVA (18 %)", value=True)
-            ht_calc = round(c_ttc_p / 1.18, 0) if avec_tva else c_ttc_p
-            tva_calc = (c_ttc_p - ht_calc) if avec_tva else 0.0
+            s1, s2 = st.columns(2)
+            with s1:
+                dt_piece = st.text_input("Date de la pièce :", value=datetime.now().strftime("%d/%m/%Y"), key="dt_p2")
+                num_piece = st.text_input("N° Facture / Référence :", value="FA-2026-001", key="num_p2")
+                tiers_nom = st.text_input("Nom du Fournisseur ou Client :", value="Fournisseur Local", key="tiers_p2")
+                ninea_tiers = st.text_input("NINEA / NCC du Tiers (ex: ...3 ou ...1) :", value="", key="ninea_p2")
+            with s2:
+                mnt_ht = st.number_input("Montant Hors Taxes (HT) :", min_value=0.0, value=100000.0, step=5000.0, key="ht_p2")
+                taux_tva = st.selectbox("Taux TVA applicable :", [18.0, 0.0, 10.0], key="tva_p2")
+                cpt_charge_prod = st.text_input(
+                    "Compte Charge (6xx) ou Produit (70x) :",
+                    value="601000" if "Achat" in nature_op else "701000",
+                    key="cpt_cp2"
+                )
+                echeance_j = st.number_input("Délai de règlement (jours) :", min_value=0, max_value=180, value=30, key="ech_p2")
 
-            precompte_tva, ninea_four = False, ""
-            if "Achat" in type_piece:
-                ninea_four = st.text_input("NINEA / Code Fiscal du Fournisseur (ex: 008452190 2G3 ou 2G1) :", value=ninea_detecte)
-                statut_fisc, msg_fisc, sugg_precompte = analyser_ninea_fournisseur(ninea_four)
-                if statut_fisc == "REEL_NORMAL": st.success(msg_fisc)
-                elif statut_fisc == "REEL_SIMPLIFIE": st.warning(msg_fisc)
-                else: st.error(msg_fisc)
-                precompte_tva = st.checkbox("🔒 Fournisseur à précompter (Payer en HT et retenir 100 % TVA DGID)", value=sugg_precompte and avec_tva)
+            mnt_tva = round(mnt_ht * (taux_tva / 100.0), 0)
+            mnt_ttc = mnt_ht + mnt_tva
+            est_precompte = "Achat" in nature_op and ninea_tiers.strip().endswith("1") and mnt_tva > 0
 
-            net_a_payer_tiers = ht_calc if precompte_tva else c_ttc_p
-            st.info(f"💡 **HT :** {ht_calc:,.0f} FCFA | **TVA :** {tva_calc:,.0f} FCFA | **Net à Payer :** {net_a_payer_tiers:,.0f} FCFA".replace(",", " "))
+            if est_precompte:
+                st.warning(f"⚠️ **PRÉCOMPTE TVA DÉTECTÉ (NINEA finissant par 1 — Régime CGU) :** Le fournisseur doit être payé strictement en HT (**{fmt_fcfa(mnt_ht)}**) et la TVA (**{fmt_fcfa(mnt_tva)}**) est retenue au crédit du compte **444100** pour reversement sur e-Tax.")
 
-        b_val_ocr, b_att_ocr = st.columns(2)
-        with b_val_ocr:
-            if st.button("✅ Comptabiliser & Ouvrir Titre (Comptes Courants)", type="primary", key="btn_val_ocr_v2"):
-                if "Achat" in type_piece:
-                    lignes = [{"Date": c_date_p, "Journal": "AC", "Piece": c_num_p, "Compte": cpt_imput, "Libelle": f"Achat {c_tiers_p} - {c_num_p}", "Debit": ht_calc, "Credit": 0.0}]
-                    if tva_calc > 0 and not precompte_tva:
-                        lignes.append({"Date": c_date_p, "Journal": "AC", "Piece": c_num_p, "Compte": "445200", "Libelle": f"TVA déductible {c_tiers_p}", "Debit": tva_calc, "Credit": 0.0})
-                    if precompte_tva and tva_calc > 0:
-                        lignes.append({"Date": c_date_p, "Journal": "AC", "Piece": c_num_p, "Compte": "444100", "Libelle": f"TVA précomptée DGID ({c_tiers_p})", "Debit": 0.0, "Credit": tva_calc})
-                    lignes.append({"Date": c_date_p, "Journal": "AC", "Piece": c_num_p, "Compte": "401000", "Libelle": f"Fournisseur {c_tiers_p} - {c_num_p}", "Debit": 0.0, "Credit": net_a_payer_tiers})
-                    enregistrer_operation_comptable(lignes, "À payer (Fournisseur 401)")
-                    creer_titre_ouvert("Fournisseur (401)", c_num_p, c_tiers_p, c_date_p, ech_jours, net_a_payer_tiers, 0.0)
-                    st.success(f"✅ Facture d'achat comptabilisée ({net_a_payer_tiers:,.0f} FCFA à payer) !".replace(",", " "))
-                elif "Vente" in type_piece:
-                    lignes = [
-                        {"Date": c_date_p, "Journal": "VE", "Piece": c_num_p, "Compte": "411000", "Libelle": f"Client {c_tiers_p} - {c_num_p}", "Debit": c_ttc_p, "Credit": 0.0},
-                        {"Date": c_date_p, "Journal": "VE", "Piece": c_num_p, "Compte": cpt_imput, "Libelle": f"Vente {c_tiers_p} - {c_num_p}", "Debit": 0.0, "Credit": ht_calc},
+            k_s1, k_s2, k_s3 = st.columns(3)
+            k_s1.metric("Montant HT", fmt_fcfa(mnt_ht))
+            k_s2.metric("TVA Calculée", fmt_fcfa(mnt_tva))
+            k_s3.metric("Net à Payer Tiers", fmt_fcfa(mnt_ht if est_precompte else mnt_ttc))
+
+            if st.button("✅ Comptabiliser la Pièce dans le Journal Central", type="primary", key="btn_val_p2"):
+                if "Achat" in nature_op:
+                    ecritures = [
+                        {"Date": dt_piece, "Journal": "AC", "Piece": num_piece, "Compte": cpt_charge_prod, "Libelle": f"Achat {tiers_nom} ({num_piece})", "Debit": mnt_ht, "Credit": 0.0},
                     ]
-                    if tva_calc > 0:
-                        lignes.append({"Date": c_date_p, "Journal": "VE", "Piece": c_num_p, "Compte": "443100", "Libelle": f"TVA collectée {c_tiers_p}", "Debit": 0.0, "Credit": tva_calc})
-                    enregistrer_operation_comptable(lignes, "À encaisser (Client 411)")
-                    creer_titre_ouvert("Client (411)", c_num_p, c_tiers_p, c_date_p, ech_jours, c_ttc_p, 0.0)
-                    st.success(f"✅ Facture de vente comptabilisée ({c_ttc_p:,.0f} FCFA à recouvrer) !".replace(",", " "))
+                    if mnt_tva > 0:
+                        ecritures.append({"Date": dt_piece, "Journal": "AC", "Piece": num_piece, "Compte": "445200", "Libelle": f"TVA déductible {tiers_nom}", "Debit": mnt_tva, "Credit": 0.0})
+                    if est_precompte:
+                        ecritures.append({"Date": dt_piece, "Journal": "AC", "Piece": num_piece, "Compte": "401000", "Libelle": f"Fournisseur {tiers_nom} (Net HT)", "Debit": 0.0, "Credit": mnt_ht})
+                        ecritures.append({"Date": dt_piece, "Journal": "AC", "Piece": num_piece, "Compte": "444100", "Libelle": f"TVA précomptée à reverser ({tiers_nom})", "Debit": 0.0, "Credit": mnt_tva})
+                        creer_titre_ouvert("Fournisseur (401)", num_piece, tiers_nom, dt_piece, echeance_j, mnt_ht)
+                    else:
+                        ecritures.append({"Date": dt_piece, "Journal": "AC", "Piece": num_piece, "Compte": "401000", "Libelle": f"Fournisseur {tiers_nom} (TTC)", "Debit": 0.0, "Credit": mnt_ttc})
+                        creer_titre_ouvert("Fournisseur (401)", num_piece, tiers_nom, dt_piece, echeance_j, mnt_ttc)
+                    enregistrer_operation_comptable(ecritures, "Journal Achats")
                 else:
-                    lignes = [
-                        {"Date": c_date_p, "Journal": "CA", "Piece": c_num_p, "Compte": cpt_imput, "Libelle": f"Dépense caisse : {c_tiers_p}", "Debit": ht_calc, "Credit": 0.0},
-                        {"Date": c_date_p, "Journal": "CA", "Piece": c_num_p, "Compte": "57100", "Libelle": f"Règlement espèces {c_tiers_p}", "Debit": 0.0, "Credit": c_ttc_p},
+                    ecritures = [
+                        {"Date": dt_piece, "Journal": "VE", "Piece": num_piece, "Compte": "411000", "Libelle": f"Client {tiers_nom} ({num_piece})", "Debit": mnt_ttc, "Credit": 0.0},
+                        {"Date": dt_piece, "Journal": "VE", "Piece": num_piece, "Compte": cpt_charge_prod, "Libelle": f"Vente / Prestation {tiers_nom}", "Debit": 0.0, "Credit": mnt_ht},
                     ]
-                    if tva_calc > 0:
-                        lignes.insert(1, {"Date": c_date_p, "Journal": "CA", "Piece": c_num_p, "Compte": "445400", "Libelle": f"TVA caisse {c_tiers_p}", "Debit": tva_calc, "Credit": 0.0})
-                    enregistrer_operation_comptable(lignes, "57100 - Caisse Principale Espèces")
-                    st.success("✅ Pièce de caisse comptabilisée !")
+                    if mnt_tva > 0:
+                        ecritures.append({"Date": dt_piece, "Journal": "VE", "Piece": num_piece, "Compte": "443100", "Libelle": f"TVA facturée {tiers_nom}", "Debit": 0.0, "Credit": mnt_tva})
+                    enregistrer_operation_comptable(ecritures, "Journal Ventes")
+                    creer_titre_ouvert("Client (411)", num_piece, tiers_nom, dt_piece, echeance_j, mnt_ttc)
 
-        with b_att_ocr:
-            if "Achat" in type_piece and precompte_tva and tva_calc > 0:
-                pdf_att = generer_pdf_attestation_precompte(nettoyer_texte_pdf, dos["raison_sociale"], dos["identifiant_fiscal"], c_tiers_p, ninea_four, c_num_p, c_date_p, ht_calc, tva_calc, datetime.now().strftime("%m/%Y"))
-                st.download_button("📄 Télécharger Attestation Précompte TVA (PDF)", data=pdf_att, file_name=f"Attestation_Precompte_{c_num_p}.pdf", mime="application/pdf")
+                st.success(f"✅ Écriture {num_piece} comptabilisée et ajoutée au suivi des échéances !")
+
+            if est_precompte:
+                pdf_pr = FPDF()
+                pdf_pr.add_page()
+                pdf_pr.set_font("Helvetica", "B", 13)
+                pdf_pr.cell(0, 10, nettoyer_texte_pdf("ATTESTATION DE PRECOMPTE DE TVA (CGI SENEGAL)"), ln=True, align="C")
+                pdf_pr.ln(6)
+                pdf_pr.set_font("Helvetica", "", 10.5)
+                corps_pr = (
+                    f"Entreprise retenante : {dos['raison_sociale']} (NINEA : {dos.get('identifiant_fiscal') or 'En cours'})\n"
+                    f"Fournisseur concerne : {tiers_nom} (NINEA : {ninea_tiers})\n"
+                    f"Facture N.o : {num_piece} du {dt_piece}\n"
+                    f"Montant Hors Taxes (HT) paye au fournisseur : {fmt_fcfa(mnt_ht)}\n"
+                    f"Montant TVA (18%) precomptee et reversee au Tresor Public : {fmt_fcfa(mnt_tva)}\n"
+                )
+                pdf_pr.multi_cell(0, 7, nettoyer_texte_pdf(corps_pr))
+                st.download_button(
+                    "📄 Télécharger l'Attestation de Précompte TVA (PDF)",
+                    data=bytes(pdf_pr.output()),
+                    file_name=f"Attestation_Precompte_{tiers_nom.replace(' ', '_')}.pdf",
+                    mime="application/pdf",
+                    key="dl_prec_pdf2"
+                )
 
     with sp2_2:
-        st.subheader(f"📄 Émission de Factures & Devis Officiels (PDF) — {pays_actif}")
-        f1, f2 = st.columns(2)
-        with f1:
-            em_nom = st.text_input("Émetteur", value=dos["raison_sociale"], key="em_n2")
-            em_fisc = st.text_input("NINEA / NCC Émetteur", value=dos["identifiant_fiscal"] or "NINEA : 009876543 2G3", key="em_f2")
-        with f2:
-            cl_nom = st.text_input("Client", value="CLIENT ENTREPRISE SA", key="cl_n2")
-            num_fact_em = st.text_input("N° Facture", value=f"FA-{datetime.now().strftime('%Y')}-001", key="nf_em2")
-            date_fact_em = st.text_input("Date", value=datetime.now().strftime("%d/%m/%Y"), key="df_em2")
-            ech_fact_em = st.number_input("Échéance (jours)", min_value=0, max_value=180, value=30, key="ech_em2")
+        st.subheader("📄 Édition de Facture Client Officielle (Comptabilisation + PDF)")
+        fc1, fc2 = st.columns(2)
+        with fc1:
+            em_nom = st.text_input("Émetteur :", value=dos["raison_sociale"], key="em_nom2")
+            em_fisc = st.text_input("Identifiants Émetteur :", value=f"NINEA: {dos.get('identifiant_fiscal') or 'En cours'} | RCCM: {dos.get('rccm') or 'En cours'}", key="em_fisc2")
+            num_fact_em = st.text_input("Numéro de Facture :", value=f"FACT-{datetime.now().strftime('%Y%m')}-01", key="num_fem2")
+        with fc2:
+            cl_nom = st.text_input("Client facturé :", value="Client Entreprise SA", key="cl_nom2")
+            date_fact_em = st.text_input("Date d'émission :", value=datetime.now().strftime("%d/%m/%Y"), key="dt_fem2")
+            ech_fact_em = st.number_input("Échéance (jours) :", min_value=0, max_value=120, value=30, key="ech_fem2")
 
-        if "lignes_facture_em" not in st.session_state:
-            st.session_state["lignes_facture_em"] = [{"Désignation": "Prestation de services / Travaux", "Quantité": 1.0, "Prix Unitaire HT": 500000.0}]
-        df_lignes_edit = st.data_editor(pd.DataFrame(st.session_state["lignes_facture_em"]), num_rows="dynamic", use_container_width=True, key="ed_fact2")
-        tva_fact_em = st.checkbox("Appliquer la TVA (18 %)", value=True, key="tva_em2")
+        df_lignes_init = pd.DataFrame([
+            {"Désignation": "Prestation de conseil & audit financier", "Quantité": 1.0, "Prix Unitaire HT": 500000.0},
+            {"Désignation": "Frais de dossier & déplacements", "Quantité": 1.0, "Prix Unitaire HT": 50000.0},
+        ])
+        df_lignes_edit = st.data_editor(df_lignes_init, num_rows="dynamic", use_container_width=True, key="ed_fact2")
 
-        total_ht_em = (df_lignes_edit["Quantité"].fillna(0) * df_lignes_edit["Prix Unitaire HT"].fillna(0)).sum()
-        total_tva_em = round(total_ht_em * 0.18, 0) if tva_fact_em else 0.0
+        total_ht_em = float((df_lignes_edit["Quantité"].fillna(0) * df_lignes_edit["Prix Unitaire HT"].fillna(0)).sum())
+        total_tva_em = round(total_ht_em * 0.18, 0)
         total_ttc_em = total_ht_em + total_tva_em
-        st.metric("NET À PAYER (TTC)", f"{total_ttc_em:,.0f} FCFA".replace(",", " "))
 
-        if st.button("📒 Comptabiliser & Ouvrir Créance Client (VE)", type="primary", key="btn_compta_ve2"):
-            ecritures_vente = [
-                {"Date": date_fact_em, "Journal": "VE", "Piece": num_fact_em, "Compte": "411000", "Libelle": f"Facture client {cl_nom} - {num_fact_em}", "Debit": total_ttc_em, "Credit": 0.0},
-                {"Date": date_fact_em, "Journal": "VE", "Piece": num_fact_em, "Compte": "701000", "Libelle": f"Vente {cl_nom} - {num_fact_em}", "Debit": 0.0, "Credit": total_ht_em},
-            ]
-            if total_tva_em > 0:
-                ecritures_vente.append({"Date": date_fact_em, "Journal": "VE", "Piece": num_fact_em, "Compte": "443100", "Libelle": f"TVA collectée {cl_nom}", "Debit": 0.0, "Credit": total_tva_em})
-            enregistrer_operation_comptable(ecritures_vente, "À encaisser (Client 411)")
-            creer_titre_ouvert("Client (411)", num_fact_em, cl_nom, date_fact_em, ech_fact_em, total_ttc_em, 0.0)
-            st.success(f"✅ Facture {num_fact_em} comptabilisée et ajoutée aux Créances Clients !")
+        fm1, fm2, fm3 = st.columns(3)
+        fm1.metric("Total HT", fmt_fcfa(total_ht_em))
+        fm2.metric("TVA (18 %)", fmt_fcfa(total_tva_em))
+        fm3.metric("Net à Payer TTC", fmt_fcfa(total_ttc_em))
 
-    with sp2_4:
-        st.subheader("🏗️ Immobilisations & Dotations aux Amortissements (SYSCOHADA)")
-        im1, im2 = st.columns(2)
-        with im1:
-            lib_immo = st.text_input("Désignation", value="Matériel & Outillage", key="lib_im2")
-            val_acq = st.number_input("Valeur d'acquisition HT (FCFA) :", min_value=0.0, value=12000000.0, step=500000.0, key="val_im2")
-            duree_ans = st.number_input("Durée (années) :", min_value=1, max_value=50, value=5, key="dur_im2")
-        with im2:
-            nb_jours_prorata = st.number_input("Jours d'utilisation (base 360 j) :", min_value=1, max_value=360, value=360, key="pror_im2")
-            date_inv = st.text_input("Date d'inventaire", value=f"31/12/{dos['exercice']}", key="dt_inv2")
-            dotation_annuelle = round((val_acq / duree_ans) * (nb_jours_prorata / 360.0), 0)
-            st.metric("Dotation annuelle", f"{dotation_annuelle:,.0f} FCFA".replace(",", " "))
+        b_f1, b_f2 = st.columns(2)
+        with b_f1:
+            if st.button("✅ Comptabiliser la Facture (Journal VE + Suivi Client)", type="primary", key="btn_compta_fem2"):
+                if total_ttc_em > 0:
+                    ec_f = [
+                        {"Date": date_fact_em, "Journal": "VE", "Piece": num_fact_em, "Compte": "411000", "Libelle": f"Facture client {cl_nom} ({num_fact_em})", "Debit": total_ttc_em, "Credit": 0.0},
+                        {"Date": date_fact_em, "Journal": "VE", "Piece": num_fact_em, "Compte": "706000", "Libelle": f"Prestations facturées {cl_nom}", "Debit": 0.0, "Credit": total_ht_em},
+                        {"Date": date_fact_em, "Journal": "VE", "Piece": num_fact_em, "Compte": "443100", "Libelle": f"TVA collectée {num_fact_em}", "Debit": 0.0, "Credit": total_tva_em},
+                    ]
+                    enregistrer_operation_comptable(ec_f, "Journal Ventes")
+                    creer_titre_ouvert("Client (411)", num_fact_em, cl_nom, date_fact_em, ech_fact_em, total_ttc_em)
+                    st.success(f"✅ Facture {num_fact_em} comptabilisée et envoyée au recouvrement !")
 
-        if st.button("✅ Comptabiliser Dotation (681 / 28)", type="primary", key="btn_dot_immo2"):
-            enregistrer_operation_comptable([
-                {"Date": date_inv, "Journal": "OD", "Piece": "AMORT-INV", "Compte": "681300", "Libelle": f"Dotation amortissement : {lib_immo}", "Debit": dotation_annuelle, "Credit": 0.0},
-                {"Date": date_inv, "Journal": "OD", "Piece": "AMORT-INV", "Compte": "284000", "Libelle": f"Amortissement cumulé : {lib_immo}", "Debit": 0.0, "Credit": dotation_annuelle},
-            ], "Dotation Amortissement")
-            st.success("✅ Écriture d'amortissement injectée dans le Journal Central !")
+        with b_f2:
+            pdf_fa = FPDF()
+            pdf_fa.add_page()
+            pdf_fa.set_fill_color(15, 37, 55)
+            pdf_fa.rect(10, 10, 190, 20, "F")
+            pdf_fa.set_xy(14, 14)
+            pdf_fa.set_font("Helvetica", "B", 13)
+            pdf_fa.set_text_color(255, 255, 255)
+            pdf_fa.cell(0, 8, nettoyer_texte_pdf(f"FACTURE N.o {num_fact_em}"), ln=True)
+            pdf_fa.ln(8)
+            pdf_fa.set_text_color(20, 20, 20)
+            pdf_fa.set_font("Helvetica", "B", 10)
+            pdf_fa.cell(95, 6, nettoyer_texte_pdf(f"Emetteur : {em_nom}"), border=1)
+            pdf_fa.cell(95, 6, nettoyer_texte_pdf(f"Client : {cl_nom}"), border=1, ln=True)
+            pdf_fa.set_font("Helvetica", "", 9.5)
+            pdf_fa.cell(95, 6, nettoyer_texte_pdf(em_fisc), border=1)
+            pdf_fa.cell(95, 6, nettoyer_texte_pdf(f"Date : {date_fact_em} | Echeance : {ech_fact_em} j"), border=1, ln=True)
+            pdf_fa.ln(6)
+            pdf_fa.set_font("Helvetica", "B", 9.5)
+            pdf_fa.cell(100, 6, "Designation", border=1)
+            pdf_fa.cell(25, 6, "Qte", border=1, align="R")
+            pdf_fa.cell(32, 6, "PU HT", border=1, align="R")
+            pdf_fa.cell(33, 6, "Total HT", border=1, align="R", ln=True)
+            pdf_fa.set_font("Helvetica", "", 9.5)
+            for _, r_l in df_lignes_edit.iterrows():
+                des_l = str(r_l.get("Désignation", ""))
+                qte_l = float(r_l.get("Quantité") or 0)
+                pu_l = float(r_l.get("Prix Unitaire HT") or 0)
+                pdf_fa.cell(100, 6, nettoyer_texte_pdf(des_l[:50]), border=1)
+                pdf_fa.cell(25, 6, f"{qte_l:,.0f}", border=1, align="R")
+                pdf_fa.cell(32, 6, f"{pu_l:,.0f}".replace(",", " "), border=1, align="R")
+                pdf_fa.cell(33, 6, f"{qte_l * pu_l:,.0f}".replace(",", " "), border=1, align="R", ln=True)
+            pdf_fa.ln(4)
+            pdf_fa.set_font("Helvetica", "B", 10)
+            pdf_fa.cell(157, 6, "Total Hors Taxes (HT) :", align="R")
+            pdf_fa.cell(33, 6, f"{total_ht_em:,.0f}".replace(",", " "), border=1, align="R", ln=True)
+            pdf_fa.cell(157, 6, "TVA (18 %) :", align="R")
+            pdf_fa.cell(33, 6, f"{total_tva_em:,.0f}".replace(",", " "), border=1, align="R", ln=True)
+            pdf_fa.cell(157, 6, "NET A PAYER TTC (FCFA) :", align="R")
+            pdf_fa.cell(33, 6, f"{total_ttc_em:,.0f}".replace(",", " "), border=1, align="R", ln=True)
+
+            st.download_button(
+                "📄 Télécharger la Facture Officielle (PDF)",
+                data=bytes(pdf_fa.output()),
+                file_name=f"Facture_{num_fact_em.replace('/', '-')}_{cl_nom.replace(' ', '_')}.pdf",
+                mime="application/pdf",
+                type="primary",
+                key="dl_fact_pdf2"
+            )
 
     with sp2_3:
-        st.subheader("🤝 État de Rapprochement & Audit Exhaustif de Compte Tiers (Modèle DAF)")
-        st.caption("Filtre automatiquement le compte Tiers (ex: A410000), isole les avoirs neutralisés et génère l'état Excel avec formules dynamiques (=SUM) et preuve = 0 FCFA.")
+        st.subheader("🏗️ Registre des Immobilisations & Calcul des Dotations aux Amortissements")
+        im1, im2, im3 = st.columns(3)
+        with im1:
+            lib_immo = st.text_input("Désignation du bien :", value="Véhicule utilitaire / Serveur", key="lib_im2")
+            cpt_immo = st.selectbox("Compte Immobilisation :", ["244000 - Matériel de transport", "241000 - Matériel & outillage", "231000 - Bâtiments"], key="cpt_im2")
+        with im2:
+            val_acq = st.number_input("Valeur d'acquisition HT (FCFA) :", min_value=0.0, value=6000000.0, step=100000.0, key="val_im2")
+            duree_ans = st.number_input("Durée d'amortissement (ans) :", min_value=1, max_value=30, value=5, key="dur_im2")
+        with im3:
+            dt_dot = st.text_input("Date d'écriture de dotation :", value=datetime.now().strftime("%d/%m/%Y"), key="dt_im2")
+            dot_annuelle = round(val_acq / duree_ans, 0)
+            st.metric("Dotation Annuelle Linéaire", fmt_fcfa(dot_annuelle))
 
-        id1, id2, id3 = st.columns(3)
-        with id1:
-            nom_entreprise = st.text_input("Nom de votre Entreprise", value=dos["raison_sociale"], key="t_ent2")
-            s_erp_manuel = st.number_input("1. Solde réel dans notre comptabilité (0 = auto)", value=0.0, step=10000.0, format="%.0f", key="t_serp2")
-        with id2:
-            nom_partenaire = st.text_input("Nom du Tiers / Partenaire", value="CVL", key="t_part2")
-            s_tiers_manuel = st.number_input("7. Solde réel sur le relevé du tiers (0 = auto)", value=0.0, step=10000.0, format="%.0f", key="t_stiers2")
-        with id3:
-            date_arrete_tiers = st.text_input("Date d'arrêté du rapprochement", value=datetime.now().strftime("%d/%m/%Y"), key="t_dt2")
+        if st.button("✅ Comptabiliser la Dotation Annuelle (6813 / 28xx)", type="primary", key="btn_dot2"):
+            num_im = cpt_immo.split(" - ")[0]
+            cpt_am = f"28{num_im[1:]}"
+            enregistrer_operation_comptable([
+                {"Date": dt_dot, "Journal": "OD", "Piece": "DOT-AMORT", "Compte": "681300", "Libelle": f"Dotation amortissement {lib_immo}", "Debit": dot_annuelle, "Credit": 0.0},
+                {"Date": dt_dot, "Journal": "OD", "Piece": "DOT-AMORT", "Compte": cpt_am, "Libelle": f"Amortissement {lib_immo}", "Debit": 0.0, "Credit": dot_annuelle},
+            ], "OD Amortissements")
+            st.success(f"✅ Dotation de {fmt_fcfa(dot_annuelle)} enregistrée au débit du 681300 !")
 
-        t1, t2 = st.columns(2)
+    with sp2_4:
+        st.subheader("🤝 État de Rapprochement des Comptes Tiers (Modèle DAF & Formules Excel)")
+        t1, t2, t3 = st.columns(3)
         with t1:
-            f_ext_list = st.file_uploader("2A. Relevé(s) du Tiers (PDF, Excel, CSV)", type=["pdf", "xlsx", "xls", "csv", "txt"], accept_multiple_files=True, key="t_ext2")
+            soc_t = st.text_input("Société :", value=dos["raison_sociale"], key="soc_t2")
+            nom_tiers_r = st.text_input("Nom du Client ou Fournisseur :", value="Tiers Partenaire SARL", key="nom_t2")
         with t2:
-            f_int_list = st.file_uploader("2B. Grand(s) Livre(s) de votre ERP (Excel, CSV, PDF)", type=["xlsx", "xls", "csv", "pdf", "txt"], accept_multiple_files=True, key="t_int2")
+            cpt_tiers_r = st.text_input("Compte Tiers SYSCOHADA :", value="411000", key="cpt_t2")
+            dt_arr_t = st.text_input("Date d'arrêté :", value=datetime.now().strftime("%Y-%m-%d"), key="dt_t2")
+        with t3:
+            s_cp_t_man = st.number_input("Solde Comptabilité (0 = auto) :", value=0.0, step=1000.0, key="scp_t2")
+            s_ex_t_man = st.number_input("Solde Relevé Tiers (0 = auto) :", value=0.0, step=1000.0, key="sex_t2")
 
-        if f_ext_list and f_int_list:
-            df_ext = lire_plusieurs_fichiers(f_ext_list)
-            df_int = lire_plusieurs_fichiers(f_int_list)
+        up_t1, up_t2 = st.columns(2)
+        with up_t1:
+            f_cp_t = st.file_uploader("A. Grand Livre Tiers Comptabilité (Excel/CSV/PDF)", type=["xlsx", "xls", "csv", "pdf"], accept_multiple_files=True, key="f_cpt2")
+        with up_t2:
+            f_ex_t = st.file_uploader("B. Extrait de Compte envoyé par le Tiers (Excel/CSV/PDF)", type=["xlsx", "xls", "csv", "pdf"], accept_multiple_files=True, key="f_ext2")
 
-            if not df_ext.empty and not df_int.empty:
-                tc1, tc2 = st.columns(2)
-                with tc1:
-                    ce = list(df_ext.columns)
-                    e_date = st.selectbox("Date (Tiers)", ce, index=trouver_index_colonne(ce, ['accounting date', 'date'], 0), key="ed2")
-                    e_num = st.selectbox("N° Facture / Num. Doc (Tiers)", ce, index=trouver_index_colonne(ce, ['n° facture', 'num. doc', 'invoice number', 'facture', 'document'], 1), key="en2")
-                    e_lib = st.selectbox("Document / Libellé (Tiers)", ce, index=trouver_index_colonne(ce, ['transaction', 'line memo', 'memo', 'libellé', 'libelle', 'document'], 2), key="el2")
-                    e_deb = st.selectbox("Débit (Tiers)", ce, index=trouver_index_colonne(ce, ['debit amount', 'ledger debit', 'débit', 'debit'], 3), key="edeb2")
-                    e_cred = st.selectbox("Crédit (Tiers)", ce, index=trouver_index_colonne(ce, ['credit amount', 'ledger credit', 'crédit', 'credit'], 4), key="ecr2")
-                with tc2:
-                    ci = list(df_int.columns)
-                    i_date = st.selectbox("Date (Notre ERP)", ci, index=trouver_index_colonne(ci, ['date', 'accounting date'], 0), key="id2")
-                    i_num = st.selectbox("N° Facture / Référence (Notre ERP)", ci, index=trouver_index_colonne(ci, ['num. doc', 'n° facture', 'facture', 'document'], 2), key="in2")
-                    i_lib = st.selectbox("Libellé / Transaction (Notre ERP)", ci, index=trouver_index_colonne(ci, ['document', 'transaction', 'libellé', 'libelle'], 1), key="il2")
-                    i_deb = st.selectbox("Débit (Notre ERP)", ci, index=trouver_index_colonne(ci, ['débit', 'debit', 'debit amount'], 6), key="ideb2")
-                    i_cred = st.selectbox("Crédit (Notre ERP)", ci, index=trouver_index_colonne(ci, ['crédit', 'credit', 'credit amount'], 7), key="icr2")
+        if f_cp_t and f_ex_t:
+            df_ct = lire_plusieurs_fichiers(f_cp_t)
+            df_et = lire_plusieurs_fichiers(f_ex_t)
+            if not df_ct.empty and not df_et.empty:
+                m_c1, m_c2 = st.columns(2)
+                with m_c1:
+                    cc_cols = list(df_ct.columns)
+                    c_dt_t = st.selectbox("Date (Compta) :", cc_cols, index=trouver_index_colonne(cc_cols, ["date"], 0), key="cdt_t2")
+                    c_dc_t = st.selectbox("Pièce (Compta) :", cc_cols, index=trouver_index_colonne(cc_cols, ["piece", "doc", "ref"], 1), key="cdc_t2")
+                    c_lb_t = st.selectbox("Libellé (Compta) :", cc_cols, index=trouver_index_colonne(cc_cols, ["libelle", "description"], 2), key="clb_t2")
+                    c_db_t = st.selectbox("Débit (Compta) :", cc_cols, index=trouver_index_colonne(cc_cols, ["debit"], 3), key="cdb_t2")
+                    c_cr_t = st.selectbox("Crédit (Compta) :", cc_cols, index=trouver_index_colonne(cc_cols, ["credit"], 4), key="ccr_t2")
+                with m_c2:
+                    ec_cols = list(df_et.columns)
+                    e_dt_t = st.selectbox("Date (Tiers) :", ec_cols, index=trouver_index_colonne(ec_cols, ["date"], 0), key="edt_t2")
+                    e_lb_t = st.selectbox("Libellé (Tiers) :", ec_cols, index=trouver_index_colonne(ec_cols, ["libelle", "description"], 1), key="elb_t2")
+                    e_db_t = st.selectbox("Débit (Tiers) :", ec_cols, index=trouver_index_colonne(ec_cols, ["debit"], 2), key="edb_t2")
+                    e_cr_t = st.selectbox("Crédit (Tiers) :", ec_cols, index=trouver_index_colonne(ec_cols, ["credit"], 3), key="ecr_t2")
 
-                cols_cpt_ext = [c for c in ce if any(k in str(c).lower() for k in ['account', 'compte', 'ledger'])]
-                filtre_ext_actif = False
-                compte_ext_choisi = "Tous"
-                if cols_cpt_ext:
-                    idx_ce = trouver_index_colonne(cols_cpt_ext, ['account', 'ledger account', 'compte'], 0) + 1
-                    col_cpt_ext = st.selectbox("Filtrer sur un compte précis côté Tiers (auto-détecté) :", ["Ne pas filtrer"] + cols_cpt_ext, index=min(idx_ce, len(cols_cpt_ext)), key="f_ce2")
-                    if col_cpt_ext != "Ne pas filtrer":
-                        vals_ext = ["Tous les comptes"] + sorted(df_ext[col_cpt_ext].dropna().astype(str).unique().tolist())
-                        idx_vc = trouver_index_colonne(vals_ext, ['a41000', '41110000', '411', 'trade debtors', 'clients'], 1)
-                        compte_ext_choisi = st.selectbox("Sélectionnez le compte Tiers :", vals_ext, index=idx_vc, key="v_ce2")
-                        if compte_ext_choisi != "Tous les comptes":
-                            filtre_ext_actif = True
+                if st.button("🚀 Générer Rapprochement Tiers Excel (Modèle DAF)", type="primary", key="btn_rap_t2"):
+                    s_cp_v = s_cp_t_man if s_cp_t_man != 0 else extraire_solde_automatique(df_ct, c_db_t, c_cr_t)[0]
+                    s_ex_v = s_ex_t_man if s_ex_t_man != 0 else -extraire_solde_automatique(df_et, e_db_t, e_cr_t)[0]
 
-                regrouper_factures = st.checkbox("✅ Regrouper automatiquement les lignes éclatées par N° de Facture (HT + TVA)", value=True, key="reg_f2")
-                if st.button("🔍 Générer le Rapprochement Tiers (Excel Modèle DAF)", type="primary", key="btn_t2"):
-                    df_ext_work = df_ext[df_ext[col_cpt_ext].astype(str) == compte_ext_choisi].copy() if filtre_ext_actif else df_ext.copy()
-                    solde_av_tiers = s_tiers_manuel if s_tiers_manuel != 0 else extraire_solde_automatique(df_ext_work, e_deb, e_cred)[0]
-                    solde_av_erp = s_erp_manuel if s_erp_manuel != 0 else extraire_solde_automatique(df_int, i_deb, i_cred)[0]
+                    cp_n = pd.DataFrame({"Date": df_ct[c_dt_t].apply(convertir_date_propre), "Doc": df_ct[c_dc_t].astype(str), "Libellé": df_ct[c_lb_t].astype(str), "D": df_ct[c_db_t].apply(nettoyer_montant), "C": df_ct[c_cr_t].apply(nettoyer_montant), "OK": False})
+                    ex_n = pd.DataFrame({"Date": df_et[e_dt_t].apply(convertir_date_propre), "Doc": "", "Libellé": df_et[e_lb_t].astype(str), "D": df_et[e_db_t].apply(nettoyer_montant), "C": df_et[e_cr_t].apply(nettoyer_montant), "OK": False})
 
-                    df_ext_mouv = df_ext_work[~df_ext_work.astype(str).apply(lambda r: r.str.contains('Solde final|Total', case=False, na=False)).any(axis=1)].copy()
-                    ext_rows = []
-                    for _, r in df_ext_mouv.iterrows():
-                        d_str = convertir_date_propre(r[e_date])
-                        deb, cred = nettoyer_montant(r[e_deb]), nettoyer_montant(r[e_cred])
-                        if deb == 0 and cred == 0: continue
-                        num_f = normaliser_num_facture(r[e_num], d_str) or normaliser_num_facture(r[e_lib], d_str)
-                        ext_rows.append({'Date': d_str, 'Num_Facture': num_f, 'Libellé': str(r[e_lib]), 'Débit_Tiers': deb, 'Crédit_Tiers': cred})
-                    df_ext_n = pd.DataFrame(ext_rows)
+                    for ib, rb in ex_n.iterrows():
+                        for ic, rc in cp_n.iterrows():
+                            if not cp_n.at[ic, "OK"]:
+                                if (rb["C"] > 0 and abs(rb["C"] - rc["D"]) <= 1) or (rb["D"] > 0 and abs(rb["D"] - rc["C"]) <= 1):
+                                    ex_n.at[ib, "OK"] = True
+                                    cp_n.at[ic, "OK"] = True
+                                    break
 
-                    df_int_mouv = df_int[~df_int.astype(str).apply(lambda r: r.str.contains('Solde final|Total', case=False, na=False)).any(axis=1)].copy()
-                    int_rows = []
-                    for _, r in df_int_mouv.iterrows():
-                        d_str = convertir_date_propre(r[i_date])
-                        deb, cred = nettoyer_montant(r[i_deb]), nettoyer_montant(r[i_cred])
-                        if deb == 0 and cred == 0: continue
-                        num_f = normaliser_num_facture(r[i_num], d_str) or normaliser_num_facture(r[i_lib], d_str)
-                        int_rows.append({'Date': d_str, 'Num_Facture': num_f, 'Libellé': str(r[i_lib]), 'Débit_ERP': deb, 'Crédit_ERP': cred})
-                    df_int_n = pd.DataFrame(int_rows)
+                    nr_c, nr_e = cp_n[~cp_n["OK"]], ex_n[~ex_n["OK"]]
+                    d2 = nr_c[nr_c["D"] > 0][["Date", "Doc", "Libellé", "D"]].rename(columns={"D": "Montant"})
+                    d3 = nr_c[nr_c["C"] > 0][["Date", "Doc", "Libellé", "C"]].rename(columns={"C": "Montant"})
+                    d4 = nr_e[nr_e["D"] > 0][["Date", "Doc", "Libellé", "D"]].rename(columns={"D": "Montant"})
+                    d5 = nr_e[nr_e["C"] > 0][["Date", "Doc", "Libellé", "C"]].rename(columns={"C": "Montant"})
 
-                    pattern_fact = r'^\d{2}/\d{5,7}$'
-                    ext_fact = df_ext_n[df_ext_n['Num_Facture'].str.match(pattern_fact, na=False)].copy()
-                    int_fact = df_int_n[df_int_n['Num_Facture'].str.match(pattern_fact, na=False)].copy()
-
-                    ext_grp = ext_fact.groupby('Num_Facture', as_index=False).agg({'Date': 'first', 'Libellé': lambda x: ' + '.join(sorted(set(x))), 'Débit_Tiers': 'sum', 'Crédit_Tiers': 'sum'}) if (regrouper_factures and not ext_fact.empty) else ext_fact.copy()
-                    ext_grp['Net_Tiers'] = ext_grp['Débit_Tiers'] - ext_grp['Crédit_Tiers'] if not ext_grp.empty else 0.0
-                    int_grp = int_fact.groupby('Num_Facture', as_index=False).agg({'Date': 'first', 'Libellé': lambda x: ' + '.join(sorted(set(x))), 'Débit_ERP': 'sum', 'Crédit_ERP': 'sum'}) if (regrouper_factures and not int_fact.empty) else int_fact.copy()
-                    int_grp['Net_ERP'] = int_grp['Crédit_ERP'] - int_grp['Débit_ERP'] if not int_grp.empty else 0.0
-
-                    comp_fact = pd.merge(int_grp, ext_grp, on='Num_Facture', how='outer', suffixes=('_ERP', '_Tiers')).fillna(0)
-                    comp_fact['Écart (ERP - Tiers)'] = comp_fact['Net_ERP'] - comp_fact['Net_Tiers']
-                    comp_fact['Commentaire Explication'] = comp_fact.apply(lambda r: "Concordance parfaite (Ecart = 0)" if abs(r['Écart (ERP - Tiers)']) < 1 else (f"Facture chez {nom_entreprise} absente chez {nom_partenaire}" if abs(r['Net_Tiers']) < 1 else (f"Facture {nom_partenaire} non saisie chez {nom_entreprise}" if abs(r['Net_ERP']) < 1 else f"Ecart valorisation : {r['Écart (ERP - Tiers)']:,.0f} FCFA")), axis=1)
-
-                    ok_df = comp_fact[comp_fact['Écart (ERP - Tiers)'].abs() < 1].copy()
-                    anom_actives = comp_fact[comp_fact['Écart (ERP - Tiers)'].abs() >= 1].copy()
-                    anom_neutralisees = pd.DataFrame(columns=comp_fact.columns)
-                    if not anom_actives.empty:
-                        anom_actives['_abs'] = anom_actives['Écart (ERP - Tiers)'].abs().round(0)
-                        grp_a = anom_actives.groupby('_abs')['Écart (ERP - Tiers)'].agg(['count', 'sum'])
-                        neutres = grp_a[(grp_a['count'] >= 2) & (grp_a['sum'].abs() < 1)].index.tolist()
-                        if neutres:
-                            anom_neutralisees = anom_actives[anom_actives['_abs'].isin(neutres)].drop(columns=['_abs'])
-                            anom_actives = anom_actives[~anom_actives['_abs'].isin(neutres)].drop(columns=['_abs'])
-                        else:
-                            anom_actives = anom_actives.drop(columns=['_abs'])
-
-                    fact_erp_seul = anom_actives[anom_actives['Net_Tiers'].abs() < 1]['Net_ERP'].sum() if not anom_actives.empty else 0.0
-                    fact_tiers_seul = anom_actives[anom_actives['Net_ERP'].abs() < 1]['Net_Tiers'].sum() if not anom_actives.empty else 0.0
-                    ecarts_prix = anom_actives[(anom_actives['Net_ERP'].abs() >= 1) & (anom_actives['Net_Tiers'].abs() >= 1)]['Écart (ERP - Tiers)'].sum() if not anom_actives.empty else 0.0
-                    solde_oppose_tiers = -solde_av_tiers
-                    ecart_reg_complet = (solde_av_erp - solde_oppose_tiers) - (fact_erp_seul - fact_tiers_seul + ecarts_prix)
-                    solde_reconcilie_calc = solde_av_erp - fact_erp_seul + fact_tiers_seul - ecarts_prix - ecart_reg_complet
-                    preuve_finale = solde_reconcilie_calc - solde_oppose_tiers
-
-                    synthese_rows = [
-                        {"Rubrique": f"1. Solde {nom_entreprise} (Comptabilité)", "Montant": solde_av_erp},
-                        {"Rubrique": f"2. Mouvements (débit) figurant en comptabilité mais pas sur le relevé {nom_partenaire}", "Montant": fact_erp_seul},
-                        {"Rubrique": f"3. Mouvements (crédit) figurant en comptabilité mais pas sur le relevé {nom_partenaire}", "Montant": fact_tiers_seul},
-                        {"Rubrique": f"4. Mouvements (débit) figurant sur le relevé {nom_partenaire} mais pas sur la comptabilité", "Montant": -ecarts_prix},
-                        {"Rubrique": f"5. Mouvements (crédit) figurant sur le relevé {nom_partenaire} mais pas sur la comptabilité", "Montant": -ecart_reg_complet},
-                        {"Rubrique": "Solde rapproché (1-2+3-4+5)", "Montant": solde_reconcilie_calc},
-                        {"Rubrique": f"Solde sur le relevé {nom_partenaire}", "Montant": solde_oppose_tiers},
-                        {"Rubrique": "Différence (6-7)", "Montant": preuve_finale}
-                    ]
-                    st.dataframe(pd.DataFrame(synthese_rows), use_container_width=True)
-
-                    buf_tiers = io.BytesIO()
-                    with pd.ExcelWriter(buf_tiers, engine='openpyxl') as writer:
-                        ws = writer.book.create_sheet(title='1_Rapprochement_DAF')
-                        if 'Sheet' in writer.book.sheetnames: del writer.book['Sheet']
+                    buf_t = io.BytesIO()
+                    with pd.ExcelWriter(buf_t, engine="openpyxl") as writer:
+                        ws = writer.book.create_sheet(title="1_Rapprochement_Tiers")
+                        if "Sheet" in writer.book.sheetnames:
+                            del writer.book["Sheet"]
                         fill_h = PatternFill(start_color="8EA9DB", end_color="8EA9DB", fill_type="solid")
-                        fill_g = PatternFill(start_color="D9D9D9", end_color="D9D9D9", fill_type="solid")
-                        thin, med = Side(border_style="thin", color="000000"), Side(border_style="medium", color="000000")
-                        b_thin, b_med = Border(left=thin, right=thin, top=thin, bottom=thin), Border(left=med, right=med, top=med, bottom=med)
-                        fmt_x = '#,##0 "FCFA"'
+                        fmt_xof = '#,##0 "FCFA"'
                         ws.merge_cells("A1:D1")
-                        ws["A1"] = "RAPPROCHEMENT DE COMPTE TIERS"
-                        ws["A1"].font = Font(name="Calibri", size=13, bold=True)
-                        ws["A1"].alignment = Alignment(horizontal="center")
-                        for ri in range(1, 5):
-                            for ci in range(1, 5): ws.cell(ri, ci).fill = fill_h
-                        ws["A3"], ws["A4"], ws["D4"] = f"Entité : {nom_entreprise}", f"Tiers : {nom_partenaire}", str(date_arrete_tiers)
+                        ws["A1"] = f"RAPPROCHEMENT DE COMPTE TIERS - {nom_tiers_r}"
+                        ws["A1"].font = Font(bold=True, size=12)
+                        ws["A1"].fill = fill_h
+                        ws["A3"], ws["A4"], ws["D4"] = soc_t, cpt_tiers_r, dt_arr_t
                         ws.append(["", "", "", ""])
-                        ws.append([f"1. Solde {nom_entreprise} (Comptabilité)", "", "", round(float(solde_av_erp), 2)])
-                        rs1 = ws.max_row
-                        ws.cell(rs1, 1).font, ws.cell(rs1, 4).font, ws.cell(rs1, 4).number_format, ws.cell(rs1, 4).border = Font(bold=True), Font(bold=True), fmt_x, b_med
+                        ws.append([f"1. Solde {soc_t} (Comptabilité)", "", "", round(float(s_cp_v), 2)])
+                        r1 = ws.max_row
+                        ws.cell(r1, 4).number_format = fmt_xof
 
-                        def _rub_t(tit, df_s, cdt, cdoc, clib, cmnt, sgn=1.0):
+                        def _rub_t(tit, df_x):
                             ws.append([tit, "", "", ""])
-                            ws.cell(ws.max_row, 1).font = Font(bold=True)
-                            ws.append(["Date", "N° Document", "Fournisseur / Observations", "Montant (FCFA)"])
+                            ws.append(["Date", "Pièce", "Libellé", "Montant (FCFA)"])
                             sr = ws.max_row + 1
-                            if df_s.empty:
-                                ws.append(["", "", "Aucune instance", 0.0])
+                            if df_x.empty:
+                                ws.append(["", "", "", 0.0])
                             else:
-                                for _, rw in df_s.iterrows():
-                                    ws.append([str(rw[cdt]), str(rw[cdoc]), str(rw[clib]), round(float(rw[cmnt]) * sgn, 2)])
-                                    ws.cell(ws.max_row, 4).number_format = fmt_x
+                                for _, rx in df_x.iterrows():
+                                    ws.append([rx["Date"], rx["Doc"], rx["Libellé"], round(float(rx["Montant"]), 2)])
+                                    ws.cell(ws.max_row, 4).number_format = fmt_xof
                             er = ws.max_row
                             ws.append(["", "", "", f"=SUM(D{sr}:D{er})"])
                             rt = ws.max_row
-                            ws.cell(rt, 4).font, ws.cell(rt, 4).number_format, ws.cell(rt, 4).border = Font(bold=True), fmt_x, b_thin
-                            ws.append(["", "", "", ""])
+                            ws.cell(rt, 4).font = Font(bold=True)
+                            ws.cell(rt, 4).number_format = fmt_xof
                             return rt
 
-                        rr2 = _rub_t(f"2. Mouvements (débit) figurant en comptabilité mais pas sur le relevé {nom_partenaire}", anom_actives[anom_actives['Net_Tiers'].abs() < 1] if not anom_actives.empty else pd.DataFrame(), 'Date_ERP', 'Num_Facture', 'Libellé_ERP', 'Écart (ERP - Tiers)', 1.0)
-                        rr3 = _rub_t(f"3. Mouvements (crédit) figurant en comptabilité mais pas sur le relevé {nom_partenaire}", anom_actives[anom_actives['Net_ERP'].abs() < 1] if not anom_actives.empty else pd.DataFrame(), 'Date_Tiers', 'Num_Facture', 'Libellé_Tiers', 'Écart (ERP - Tiers)', -1.0)
-                        rr4 = _rub_t(f"4. Mouvements (débit) figurant sur le relevé {nom_partenaire} mais pas sur la comptabilité", anom_actives[(anom_actives['Net_ERP'].abs() >= 1) & (anom_actives['Net_Tiers'].abs() >= 1)] if not anom_actives.empty else pd.DataFrame(), 'Date_ERP', 'Num_Facture', 'Commentaire Explication', 'Écart (ERP - Tiers)', 1.0)
+                        r2 = _rub_t("2. Débits comptabilité non repris chez le tiers", d2)
+                        r3 = _rub_t("3. Crédits comptabilité non repris chez le tiers", d3)
+                        r4 = _rub_t("4. Débits relevé tiers non comptabilisés", d4)
+                        r5 = _rub_t("5. Crédits relevé tiers non comptabilisés", d5)
+                        ws.append(["6. Solde rapproché", "", "", f"=D{r1}-D{r2}+D{r3}-D{r4}+D{r5}"])
+                        r6 = ws.max_row
+                        ws.cell(r6, 4).number_format = fmt_xof
+                        ws.append(["7. Solde relevé tiers", "", "", round(float(s_ex_v), 2)])
+                        r7 = ws.max_row
+                        ws.cell(r7, 4).number_format = fmt_xof
+                        ws.append(["8. Écart résiduel (6-7)", "", "", f"=ROUND(D{r6}-D{r7}, 0)"])
+                        ws.cell(ws.max_row, 4).number_format = fmt_xof
+                        ws.column_dimensions["A"].width, ws.column_dimensions["B"].width, ws.column_dimensions["C"].width, ws.column_dimensions["D"].width = 16, 20, 48, 22
 
-                        ws.append([f"5. Mouvements (crédit) figurant sur le relevé {nom_partenaire} mais pas sur la comptabilité", "", "", ""])
-                        ws.cell(ws.max_row, 1).font = Font(bold=True)
-                        ws.append(["Date", "N° Document", "Fournisseur / Observations", "Montant (FCFA)"])
-                        ws.append([str(date_arrete_tiers), "REG-NET", "Solde net règlements & mouvements hors factures", round(float(ecart_reg_complet), 2)])
-                        rr5_l = ws.max_row
-                        ws.cell(rr5_l, 4).number_format = fmt_x
-                        ws.append(["", "", "", f"=SUM(D{rr5_l}:D{rr5_l})"])
-                        rr5 = ws.max_row
-                        ws.cell(rr5, 4).font, ws.cell(rr5, 4).number_format, ws.cell(rr5, 4).border = Font(bold=True), fmt_x, b_thin
-                        ws.append(["", "", "", ""])
-
-                        ws.append(["Solde rapproché (1-2+3-4+5)", "", "", f"=D{rs1}-D{rr2}+D{rr3}-D{rr4}-D{rr5}"])
-                        rs6 = ws.max_row
-                        ws.cell(rs6, 1).font, ws.cell(rs6, 4).font, ws.cell(rs6, 4).number_format, ws.cell(rs6, 4).border = Font(bold=True), Font(bold=True), fmt_x, b_thin
-                        ws.append([f"Solde sur le relevé {nom_partenaire}", "", "", round(float(solde_oppose_tiers), 2)])
-                        rs7 = ws.max_row
-                        ws.cell(rs7, 1).font, ws.cell(rs7, 4).font, ws.cell(rs7, 4).fill, ws.cell(rs7, 4).number_format, ws.cell(rs7, 4).border = Font(bold=True), Font(bold=True), fill_g, fmt_x, b_thin
-                        ws.append(["Différence (6-7)", "", "", f"=ROUND(D{rs6}-D{rs7}, 0)"])
-                        rs8 = ws.max_row
-                        ws.cell(rs8, 1).font, ws.cell(rs8, 4).font, ws.cell(rs8, 4).number_format, ws.cell(rs8, 4).border = Font(bold=True), Font(bold=True), fmt_x, b_med
-
-                        ws.column_dimensions['A'].width, ws.column_dimensions['B'].width, ws.column_dimensions['C'].width, ws.column_dimensions['D'].width = 16, 22, 55, 24
-                        anom_actives.to_excel(writer, sheet_name='2_Instances_Actives', index=False)
-                        ok_df.to_excel(writer, sheet_name='3_Factures_Validees', index=False)
-                        if not anom_neutralisees.empty:
-                            anom_neutralisees.to_excel(writer, sheet_name='6_Avoirs_Neutralises', index=False)
-
-                    st.download_button("📥 Télécharger Rapprochement Tiers Excel (.xlsx) [Modèle DAF]", data=buf_tiers.getvalue(), file_name=f"Audit_Tiers_{nom_partenaire}.xlsx", mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", type="primary", key="dl_t_xl2")
+                    st.download_button(
+                        "📥 Télécharger Rapprochement Tiers Excel (.xlsx)",
+                        data=buf_t.getvalue(),
+                        file_name=f"Rapprochement_Tiers_{nom_tiers_r.replace(' ', '_')}_{dt_arr_t}.xlsx",
+                        mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                        type="primary",
+                        key="dl_rap_t2"
+                    )
