@@ -10,15 +10,23 @@ def fmt_fcfa(val):
     return f"{val:,.0f} FCFA".replace(",", " ")
 
 
+def fmt_m_fcfa(val):
+    if abs(val) >= 1_000_000:
+        return f"{val / 1_000_000:,.2f} M FCFA".replace(",", " ").replace(".", ",")
+    return fmt_fcfa(val)
+
+
 def construire_etats_financiers_syscohada(jc_df):
     soldes_d = {}
     soldes_c = {}
+    libelles_cpt = {}
     if not jc_df.empty:
-        grp = jc_df.groupby("Compte", as_index=False).agg({"Debit": "sum", "Credit": "sum"})
+        grp = jc_df.groupby("Compte", as_index=False).agg({"Libelle": "first", "Debit": "sum", "Credit": "sum"})
         for _, r in grp.iterrows():
             cpt = str(r["Compte"]).strip()
             if not cpt or not cpt[0].isdigit():
                 continue
+            libelles_cpt[cpt] = str(r["Libelle"]).strip()
             diff = float(r["Debit"]) - float(r["Credit"])
             if diff > 0:
                 soldes_d[cpt] = diff
@@ -68,7 +76,7 @@ def construire_etats_financiers_syscohada(jc_df):
     impots_resultat = sum_deb(("89",))
     resultat_net = rao + rhao - impots_resultat
 
-    # --- BILAN ACTIF ---
+    # --- BILAN ACTIF (Affectation stricte SYSCOHADA sans compensation) ---
     immo_incorp_brut = sum_deb(("21",))
     immo_incorp_amort = sum_cred(("281", "291"))
     immo_corp_brut = sum_deb(("22", "23", "24"))
@@ -84,7 +92,7 @@ def construire_etats_financiers_syscohada(jc_df):
     stocks_deprec = sum_cred(("39",))
     stocks_net = stocks_brut - stocks_deprec
 
-    clients_brut = sum_deb(("41",))
+    clients_brut = sum_deb(("411", "412", "413", "414", "415", "416", "418"))
     clients_deprec = sum_cred(("491",))
     clients_net = clients_brut - clients_deprec
 
@@ -97,7 +105,7 @@ def construire_etats_financiers_syscohada(jc_df):
 
     total_actif_net = actif_immo_net + actif_circulant_net + tresorerie_actif
 
-    # --- BILAN PASSIF ---
+    # --- BILAN PASSIF (Uniquement les comptes légitimes de Passif SYSCOHADA) ---
     capital = sum_cred(("101", "102", "103", "104")) - sum_deb(("109",))
     reserves_report = sum_cred(("11", "12")) - sum_deb(("12",))
     subventions_prov_reg = sum_cred(("14", "15"))
@@ -112,16 +120,89 @@ def construire_etats_financiers_syscohada(jc_df):
     autres_dettes_circ = sum_cred(("419", "45", "46", "47", "48", "499"))
     passif_circulant = fournisseurs_dettes + dettes_fisc_soc + autres_dettes_circ
 
-    tresorerie_passif = sum_cred(("52", "56", "57"))
+    tresorerie_passif = sum_cred(("52", "56"))
     total_passif = ressources_stables + passif_circulant + tresorerie_passif
 
-    # --- TABLEAU DES FLUX DE TRÉSORERIE (TFT SIMPLIFIÉ) ---
+    # --- TABLEAU DES FLUX DE TRÉSORERIE (TFT) ---
     cafg = resultat_net + dotations_amort - reprises_prov
     bfr_total = actif_circulant_net - passif_circulant
     flux_activite = cafg - bfr_total
     flux_investissement = -actif_immo_brut
     flux_financement = max(0.0, capital) + emprunts_dettes_fin
     tresorerie_nette = tresorerie_actif - tresorerie_passif
+
+    # --- AUDIT DE CONFORMITÉ COMMISSAIRE AUX COMPTES & DGID ---
+    diagnostics_ia = []
+    tot_d_brut = float(jc_df["Debit"].sum()) if not jc_df.empty else 0.0
+    tot_c_brut = float(jc_df["Credit"].sum()) if not jc_df.empty else 0.0
+    if abs(tot_d_brut - tot_c_brut) >= 1:
+        diagnostics_ia.append({
+            "type": "DESEQUILIBRE_JOURNAL",
+            "severite": "🔴 BLOQUANT — ÉQUILIBRE COMPTABLE",
+            "compte": "JOURNAL",
+            "montant": abs(tot_d_brut - tot_c_brut),
+            "titre": f"Déséquilibre brut du Journal Central ({fmt_fcfa(abs(tot_d_brut - tot_c_brut))})",
+            "explication": f"Total Débit = {fmt_fcfa(tot_d_brut)} vs Total Crédit = {fmt_fcfa(tot_c_brut)}. Aucun état financier ne peut être édité tant que le Journal n'est pas équilibré.",
+            "options_legales": ["471000 - Compte d'attente (en attente de la pièce manquante)"]
+        })
+
+    for cpt, mnt in soldes_c.items():
+        if cpt.startswith("57") and mnt > 0:
+            diagnostics_ia.append({
+                "type": "CAISSE_CREDITRICE",
+                "severite": "🔴 CRITIQUE — RISQUE REJET DE COMPTABILITÉ (DGID / CAC)",
+                "compte": cpt,
+                "montant": mnt,
+                "titre": f"Caisse créditrice détectée sur le compte `{cpt}` ({fmt_fcfa(mnt)})",
+                "explication": "Une caisse créditrice constitue une irrégularité grave entraînant le rejet de la comptabilité et une taxation d'office par l'administration fiscale. L'application refuse de masquer ce solde au passif. Sélectionnez l'origine réelle justifiée par pièces :",
+                "options_legales": [
+                    "462000 - Associés, comptes courants (Dépenses payées personnellement par le dirigeant sur justificatifs)",
+                    "104000 - Compte de l'exploitant (Apport personnel en espèces de l'entrepreneur individuel)",
+                    "411000 - Clients (Encaissements clients en espèces omis au brouillard de caisse - joindre reçus)"
+                ]
+            })
+        elif cpt.startswith("411") and mnt > 0:
+            diagnostics_ia.append({
+                "type": "CLIENT_CREDITEUR",
+                "severite": "🟠 NON-CONFORMITÉ SYSCOHADA — PRÉSENTATION BILAN",
+                "compte": cpt,
+                "montant": mnt,
+                "titre": f"Solde créditeur anormal sur client ordinaire `{cpt}` ({fmt_fcfa(mnt)})",
+                "explication": "En SYSCOHADA, un compte 411 ne doit pas rester créditeur à la clôture (ce qui crée un écart de présentation au bilan). S'il s'agit d'un acompte reçu sur commande non encore facturée, il doit être porté au compte 419100 (avec collecte de la TVA exigible sur acomptes le cas échéant).",
+                "options_legales": [
+                    "419100 - Clients, avances et acomptes reçus sur commandes (Reclassement normatif SYSCOHADA)",
+                    "706000 - Prestations de services / Ventes (Facture définitive omise - joindre facture client)"
+                ]
+            })
+
+    for cpt, mnt in soldes_d.items():
+        if cpt.startswith("47") and mnt > 0:
+            diagnostics_ia.append({
+                "type": "COMPTE_ATTENTE",
+                "severite": "🟠 ALERTE CLÔTURE & FISCALE — COMPTE D'ATTENTE NON APURÉ",
+                "compte": cpt,
+                "montant": mnt,
+                "titre": f"Compte d'attente `{cpt}` non soldé ({fmt_fcfa(mnt)})",
+                "explication": "Tout compte 471 doit être apuré avant clôture sur la base de pièces justificatives probantes (sans pièce, la charge n'est pas déductible fiscalement). Choisissez l'imputation réelle correspondant aux pièces retrouvées :",
+                "options_legales": [
+                    "601000 - Achats de marchandises / Matières (Facture fournisseur retrouvée)",
+                    "622000 - Locations, entretien et services extérieurs (Facture prestataire retrouvée)",
+                    "401000 - Fournisseurs (Règlement fournisseur non affecté)",
+                    "462000 - Associés, comptes courants (Dépense sans justificatif fiscalement non déductible imputée au dirigeant)"
+                ]
+            })
+        elif cpt.startswith("401") and mnt > 0:
+            diagnostics_ia.append({
+                "type": "FOURNISSEUR_DEBITEUR",
+                "severite": "🟡 VIGILANCE SYSCOHADA — PRÉSENTATION TIERS",
+                "compte": cpt,
+                "montant": mnt,
+                "titre": f"Solde débiteur sur fournisseur ordinaire `{cpt}` ({fmt_fcfa(mnt)})",
+                "explication": "Les avances et acomptes versés aux fournisseurs doivent figurer au compte 409100 (Actif circulant) et non en moins des dettes fournisseurs 401.",
+                "options_legales": [
+                    "409100 - Fournisseurs, avances et acomptes versés sur commandes (Reclassement normatif SYSCOHADA)"
+                ]
+            })
 
     bilan_actif_rows = [
         ["ACTIF IMMOBILISÉ", "", "", ""],
@@ -131,8 +212,8 @@ def construire_etats_financiers_syscohada(jc_df):
         ["TOTAL ACTIF IMMOBILISÉ (I)", actif_immo_brut, actif_immo_amort, actif_immo_net],
         ["ACTIF CIRCULANT", "", "", ""],
         ["Stocks et en-cours (Classe 3)", stocks_brut, stocks_deprec, stocks_net],
-        ["Clients et comptes rattachés (41)", clients_brut, clients_deprec, clients_net],
-        ["Autres créances & régularisations (409, 42-48)", autres_creances, 0.0, autres_creances],
+        ["Clients et comptes rattachés (411-418)", clients_brut, clients_deprec, clients_net],
+        ["Fournisseurs débiteurs & autres créances (409, 42-48)", autres_creances, 0.0, autres_creances],
         ["TOTAL ACTIF CIRCULANT (II)", stocks_brut + clients_brut + autres_creances, stocks_deprec + clients_deprec, actif_circulant_net],
         ["TRÉSORERIE - ACTIF", "", "", ""],
         ["Banques, chèques postaux & assimilés (51-54)", banques_etab, 0.0, banques_etab],
@@ -153,9 +234,10 @@ def construire_etats_financiers_syscohada(jc_df):
         ["Provisions financières pour risques et charges (19)", provisions_risques],
         ["TOTAL RESSOURCES STABLES (I + II)", ressources_stables],
         ["PASSIF CIRCULANT", ""],
+        ["Clients, avances et acomptes reçus (419)", sum_cred(("419",))],
         ["Fournisseurs et comptes rattachés (401-408)", fournisseurs_dettes],
         ["Dettes fiscales et sociales (42, 43, 44)", dettes_fisc_soc],
-        ["Autres dettes & clients créditeurs (419, 45-48)", autres_dettes_circ],
+        ["Autres dettes & comptes courants associés (45-48)", sum_cred(("45", "46", "47", "48", "499"))],
         ["TOTAL PASSIF CIRCULANT (III)", passif_circulant],
         ["TRÉSORERIE - PASSIF", ""],
         ["Banques, crédits de trésorerie & découverts (52/56)", tresorerie_passif],
@@ -204,7 +286,10 @@ def construire_etats_financiers_syscohada(jc_df):
         "resultat_net": resultat_net,
         "chiffre_affaires": chiffre_affaires,
         "cafg": cafg,
-        "tresorerie_nette": tresorerie_nette
+        "tresorerie_nette": tresorerie_nette,
+        "diagnostics_ia": diagnostics_ia,
+        "tot_d_brut": tot_d_brut,
+        "tot_c_brut": tot_c_brut
     }
 
 
@@ -272,7 +357,7 @@ def exporter_etats_syscohada_excel(dos, etats):
                     cell.fill = fill_sub
                 if c == 2 and isinstance(r_p[1], (int, float)):
                     cell.number_format = fmt_xof
-        ws_p.column_dimensions["A"].width = 52
+        ws_p.column_dimensions["A"].width = 56
         ws_p.column_dimensions["B"].width = 24
 
         ws_r = writer.book.create_sheet(title="3_Compte_Resultat")
@@ -539,8 +624,8 @@ def afficher(ctx):
             tot_d_jc = jc_view["Debit"].sum()
             tot_c_jc = jc_view["Credit"].sum()
             m1, m2, m3 = st.columns(3)
-            m1.metric("Total Débit Affiché", fmt_fcfa(tot_d_jc))
-            m2.metric("Total Crédit Affiché", fmt_fcfa(tot_c_jc))
+            m1.metric("Total Débit Affiché", fmt_m_fcfa(tot_d_jc), fmt_fcfa(tot_d_jc))
+            m2.metric("Total Crédit Affiché", fmt_m_fcfa(tot_c_jc), fmt_fcfa(tot_c_jc))
             m3.metric("Contrôle Équilibre (Écart)", fmt_fcfa(tot_d_jc - tot_c_jc))
 
             t_jc, t_bg = st.tabs(["📜 Journal Général Central", "⚖️ Balance Générale SYSCOHADA"])
@@ -574,16 +659,66 @@ def afficher(ctx):
             etats = construire_etats_financiers_syscohada(jc_etats)
             ecart_bilan = etats["tot_actif"] - etats["tot_passif"]
 
-            if abs(ecart_bilan) < 1:
-                st.success(f"✅ **ÉQUILIBRE BILANTIEL PARFAIT (Actif Net = Passif Net = {fmt_fcfa(etats['tot_actif'])})** — États prêts pour présentation bancaire et fiscale.")
+            if abs(ecart_bilan) < 1 and not etats["diagnostics_ia"]:
+                st.success(f"✅ **ÉQUILIBRE BILANTIEL PARFAIT & CONFORMITÉ CERTIFIÉE (Actif Net = Passif Net = {fmt_fcfa(etats['tot_actif'])})** — États conformes pour présentation au Commissaire aux Comptes, aux banques et à l'administration fiscale.")
             else:
-                st.error(f"⚠️ **Déséquilibre Bilan détecté : {fmt_fcfa(ecart_bilan)}** — Vérifiez l'équilibre Débit = Crédit dans le Journal Central.")
+                st.error(f"⚠️ **ALERTE CONTRÔLE BILAN & AUDIT CAC/DGID (Écart de présentation : {fmt_fcfa(ecart_bilan)})** — L'application refuse de masquer ou compenser les soldes anormaux. Traitez les anomalies identifiées ci-dessous sur la base de vos pièces justificatives :")
+
+            if etats["diagnostics_ia"]:
+                with st.expander(f"🤖 Copilote IA de Révision Comptable : {len(etats['diagnostics_ia'])} anomalie(s) à régulariser sur pièces justificatives", expanded=True):
+                    dt_reg_ia = datetime.today().strftime("%d/%m/%Y")
+                    for idx_d, diag in enumerate(etats["diagnostics_ia"]):
+                        with st.container(border=True):
+                            st.markdown(f"**{diag['severite']} — {diag['titre']}**")
+                            st.write(diag["explication"])
+
+                            r_c1, r_c2 = st.columns(2)
+                            with r_c1:
+                                choix_cpt_reg = st.selectbox(
+                                    "1. Imputation comptable SYSCOHADA conforme aux pièces :",
+                                    diag["options_legales"],
+                                    key=f"sel_opt_ia_{idx_d}_{diag['compte']}"
+                                )
+                            with r_c2:
+                                ref_piece_justif = st.text_input(
+                                    "2. Réf. Pièce Justificative obligatoire :",
+                                    placeholder="Ex: Facture N°..., Reçu..., PV...",
+                                    key=f"ref_pj_ia_{idx_d}_{diag['compte']}"
+                                )
+
+                            if st.button(f"✅ Valider l'OD de Régularisation ({fmt_fcfa(diag['montant'])})", key=f"btn_fix_ia_{idx_d}_{diag['compte']}", type="primary"):
+                                if not ref_piece_justif.strip():
+                                    st.warning("⛔ Exigence Commissaire aux Comptes / DGID : Veuillez renseigner la référence exacte de la pièce justificative avant de passer l'écriture.")
+                                else:
+                                    mnt_fix = diag["montant"]
+                                    cpt_fix = diag["compte"]
+                                    cpt_cible = choix_cpt_reg.split(" - ")[0].strip()
+                                    lib_cible = choix_cpt_reg.split(" - ")[1].split("(")[0].strip()
+                                    piece_od = f"OD-REG-{ref_piece_justif.strip()[:15]}"
+
+                                    if diag["type"] in ["CAISSE_CREDITRICE", "CLIENT_CREDITEUR"]:
+                                        enregistrer_operation_comptable([
+                                            {"Date": dt_reg_ia, "Journal": "OD", "Piece": piece_od, "Compte": cpt_fix, "Libelle": f"Régul. {cpt_fix} -> {lib_cible} (PJ: {ref_piece_justif})", "Debit": mnt_fix, "Credit": 0.0},
+                                            {"Date": dt_reg_ia, "Journal": "OD", "Piece": piece_od, "Compte": cpt_cible, "Libelle": f"{lib_cible} (PJ: {ref_piece_justif})", "Debit": 0.0, "Credit": mnt_fix},
+                                        ], f"OD Révision ({ref_piece_justif})")
+                                    elif diag["type"] in ["COMPTE_ATTENTE", "FOURNISSEUR_DEBITEUR"]:
+                                        enregistrer_operation_comptable([
+                                            {"Date": dt_reg_ia, "Journal": "OD", "Piece": piece_od, "Compte": cpt_cible, "Libelle": f"{lib_cible} (PJ: {ref_piece_justif})", "Debit": mnt_fix, "Credit": 0.0},
+                                            {"Date": dt_reg_ia, "Journal": "OD", "Piece": piece_od, "Compte": cpt_fix, "Libelle": f"Apurement {cpt_fix} (PJ: {ref_piece_justif})", "Debit": 0.0, "Credit": mnt_fix},
+                                        ], f"OD Révision ({ref_piece_justif})")
+                                    elif diag["type"] == "DESEQUILIBRE_JOURNAL":
+                                        if etats["tot_d_brut"] > etats["tot_c_brut"]:
+                                            enregistrer_operation_comptable([{"Date": dt_reg_ia, "Journal": "OD", "Piece": piece_od, "Compte": cpt_cible, "Libelle": f"Équilibrage sur PJ: {ref_piece_justif}", "Debit": 0.0, "Credit": mnt_fix}], "OD Révision")
+                                        else:
+                                            enregistrer_operation_comptable([{"Date": dt_reg_ia, "Journal": "OD", "Piece": piece_od, "Compte": cpt_cible, "Libelle": f"Équilibrage sur PJ: {ref_piece_justif}", "Debit": mnt_fix, "Credit": 0.0}], "OD Révision")
+                                    st.success(f"✅ Écriture d'OD enregistrée avec référence justificative `{ref_piece_justif}` !")
+                                    st.rerun()
 
             ek1, ek2, ek3, ek4 = st.columns(4)
-            ek1.metric("Total Bilan (Actif / Passif)", fmt_fcfa(etats["tot_actif"]))
-            ek2.metric("Chiffre d'Affaires", fmt_fcfa(etats["chiffre_affaires"]))
-            ek3.metric("Résultat Net (Compte 13)", fmt_fcfa(etats["resultat_net"]))
-            ek4.metric("Capacité Autofin. (CAFG)", fmt_fcfa(etats["cafg"]))
+            ek1.metric("Total Bilan Actif Net", fmt_m_fcfa(etats["tot_actif"]), fmt_fcfa(etats["tot_actif"]))
+            ek2.metric("Chiffre d'Affaires", fmt_m_fcfa(etats["chiffre_affaires"]), fmt_fcfa(etats["chiffre_affaires"]))
+            ek3.metric("Résultat Net (Compte 13)", fmt_m_fcfa(etats["resultat_net"]), fmt_fcfa(etats["resultat_net"]))
+            ek4.metric("Capacité Autofin. (CAFG)", fmt_m_fcfa(etats["cafg"]), fmt_fcfa(etats["cafg"]))
 
             tab_act, tab_pas, tab_res, tab_tft = st.tabs([
                 "🏛️ Bilan Actif",
