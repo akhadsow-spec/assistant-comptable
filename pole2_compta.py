@@ -2,9 +2,10 @@ import streamlit as st
 import pandas as pd
 import io
 import re
+import pdfplumber
 from datetime import datetime
 from fpdf import FPDF
-from openpyxl.styles import Font, PatternFill, Alignment, Border, Side
+from openpyxl.styles import Font, PatternFill
 from PIL import Image
 
 try:
@@ -15,6 +16,137 @@ except Exception:
 
 def fmt_fcfa(val):
     return f"{val:,.0f} FCFA".replace(",", " ")
+
+
+def analyser_document_comptable_ia(fichier, nom_societe_courante, nettoyer_montant):
+    nom = fichier.name
+    nom_low = nom.lower()
+    texte = ""
+    if nom_low.endswith(".pdf"):
+        try:
+            with pdfplumber.open(fichier) as pdf_f:
+                for p_f in pdf_f.pages:
+                    t = p_f.extract_text()
+                    if t:
+                        texte += t + "\n"
+        except Exception:
+            texte = ""
+    elif nom_low.endswith((".jpg", ".jpeg", ".png")) and pytesseract is not None:
+        try:
+            img_ocr = Image.open(fichier)
+            texte = pytesseract.image_to_string(img_ocr, lang="fra+eng")
+        except Exception:
+            texte = ""
+    elif nom_low.endswith((".csv", ".txt")):
+        texte = fichier.getvalue().decode("utf-8", errors="ignore")
+    elif nom_low.endswith((".xlsx", ".xls")):
+        try:
+            df_x = pd.read_excel(fichier)
+            texte = df_x.to_string()
+        except Exception:
+            texte = ""
+
+    est_vente = False
+    if nom_societe_courante and len(nom_societe_courante) >= 4:
+        prem_lignes = "\n".join(texte.split("\n")[:6]).lower()
+        if nom_societe_courante.lower()[:12] in prem_lignes:
+            est_vente = True
+    if any(k in nom_low for k in ["vente", "client", "fact_emise", "devis"]):
+        est_vente = True
+
+    m_dt = re.search(r'(\d{2}[/-]\d{2}[/-]\d{4})', texte)
+    dt_val = m_dt.group(1).replace("-", "/") if m_dt else datetime.now().strftime("%d/%m/%Y")
+
+    m_num = re.search(r'(?:Facture|FA|FACT|Reçu|Recu|Piece|N°|No)\s*[:.-]*\s*([A-Z0-9/-]{4,20})', texte, re.IGNORECASE)
+    num_val = m_num.group(1).strip() if m_num else nom.split(".")[0][:16].upper()
+
+    m_ninea = re.search(r'(?:NINEA|NCC|IFU)\s*[:.-]*\s*([A-Z0-9\s-]{6,20})', texte, re.IGNORECASE)
+    ninea_val = m_ninea.group(1).strip() if m_ninea else ""
+
+    tiers_val = "Tiers Extrait OCR"
+    for l in [x.strip() for x in texte.split("\n") if len(x.strip()) >= 3][:12]:
+        if re.search(r'\b(SARL|SUARL|SA|SAS|ETS|ETABLISSEMENTS|SOCIETE|GROUPE|CLIENT|FOURNISSEUR)\b', l, re.IGNORECASE):
+            if not nom_societe_courante or nom_societe_courante.lower()[:10] not in l.lower():
+                tiers_val = re.sub(r'^(doit|client|fournisseur|raison sociale)\s*[:.-]*\s*', '', l, flags=re.IGNORECASE).strip()[:45]
+                break
+
+    m_ht = re.search(r'(?:Total\s*HT|Montant\s*HT|Hors\s*Taxes|Net\s*HT)\s*[:.-]*\s*([\d\s\xa0.,]+)', texte, re.IGNORECASE)
+    m_tva = re.search(r'(?:TVA\s*(?:18\s*%)?|Taxe)\s*[:.-]*\s*([\d\s\xa0.,]+)', texte, re.IGNORECASE)
+    m_ttc = re.search(r'(?:Total\s*TTC|Net\s*[àa]\s*Payer|Montant\s*TTC|Total\s*G[ée]n[ée]ral)\s*[:.-]*\s*([\d\s\xa0.,]+)', texte, re.IGNORECASE)
+
+    ht_v = nettoyer_montant(m_ht.group(1)) if m_ht else 0.0
+    tva_v = nettoyer_montant(m_tva.group(1)) if m_tva else 0.0
+    ttc_v = nettoyer_montant(m_ttc.group(1)) if m_ttc else 0.0
+
+    if ht_v == 0 and ttc_v == 0:
+        nums = [nettoyer_montant(x) for x in re.findall(r'\b\d{1,3}(?:[\s\xa0]\d{3})+(?:[.,]\d{2})?\b', texte)]
+        nums = [n for n in nums if n >= 500]
+        if nums:
+            ttc_v = max(nums)
+
+    if ht_v > 0 and tva_v == 0 and ttc_v == 0:
+        tva_v = round(ht_v * 0.18, 0)
+        ttc_v = ht_v + tva_v
+    elif ttc_v > 0 and ht_v == 0:
+        ht_v = round(ttc_v / 1.18, 0)
+        tva_v = ttc_v - ht_v
+    elif ht_v > 0 and ttc_v > 0 and tva_v == 0:
+        tva_v = max(0.0, ttc_v - ht_v)
+
+    return {
+        "Fichier": nom,
+        "Type": "Vente (VE)" if est_vente else "Achat (AC)",
+        "Date": dt_val,
+        "Piece": num_val,
+        "Tiers": tiers_val,
+        "NINEA": ninea_val,
+        "Compte_Imput": "706000" if est_vente else "601000",
+        "HT": ht_v,
+        "TVA": tva_v,
+        "TTC": ttc_v,
+        "Texte_Brut": texte
+    }
+
+
+def comptabiliser_lot_pieces(df_lot, enregistrer_operation_comptable, creer_titre_ouvert):
+    nb_ok = 0
+    for _, r in df_lot.iterrows():
+        ht_v = float(r.get("HT") or 0)
+        tva_v = float(r.get("TVA") or 0)
+        ttc_v = float(r.get("TTC") or (ht_v + tva_v))
+        if ht_v <= 0 and ttc_v <= 0:
+            continue
+        dt_p = str(r.get("Date") or datetime.now().strftime("%d/%m/%Y"))
+        num_p = str(r.get("Piece") or "PIECE-IA")
+        tiers = str(r.get("Tiers") or "Tiers")
+        ninea_t = str(r.get("NINEA") or "").strip()
+        cpt_imp = str(r.get("Compte_Imput") or "601000").strip()
+        typ = str(r.get("Type") or "Achat (AC)")
+
+        if "Achat" in typ:
+            est_prec = ninea_t.endswith("1") and tva_v > 0
+            ec = [{"Date": dt_p, "Journal": "AC", "Piece": num_p, "Compte": cpt_imp, "Libelle": f"Achat {tiers} ({num_p})", "Debit": ht_v, "Credit": 0.0}]
+            if tva_v > 0:
+                ec.append({"Date": dt_p, "Journal": "AC", "Piece": num_p, "Compte": "445200", "Libelle": f"TVA déductible {tiers}", "Debit": tva_v, "Credit": 0.0})
+            if est_prec:
+                ec.append({"Date": dt_p, "Journal": "AC", "Piece": num_p, "Compte": "401000", "Libelle": f"Fournisseur {tiers} (Net HT précompté)", "Debit": 0.0, "Credit": ht_v})
+                ec.append({"Date": dt_p, "Journal": "AC", "Piece": num_p, "Compte": "444100", "Libelle": f"TVA précomptée à reverser ({tiers})", "Debit": 0.0, "Credit": tva_v})
+                creer_titre_ouvert("Fournisseur (401)", num_p, tiers, dt_p, 30, ht_v)
+            else:
+                ec.append({"Date": dt_p, "Journal": "AC", "Piece": num_p, "Compte": "401000", "Libelle": f"Fournisseur {tiers} (TTC)", "Debit": 0.0, "Credit": ttc_v})
+                creer_titre_ouvert("Fournisseur (401)", num_p, tiers, dt_p, 30, ttc_v)
+            enregistrer_operation_comptable(ec, f"Import Auto ({r.get('Fichier', num_p)})")
+        else:
+            ec = [
+                {"Date": dt_p, "Journal": "VE", "Piece": num_p, "Compte": "411000", "Libelle": f"Client {tiers} ({num_p})", "Debit": ttc_v, "Credit": 0.0},
+                {"Date": dt_p, "Journal": "VE", "Piece": num_p, "Compte": cpt_imp, "Libelle": f"Vente / Prestation {tiers}", "Debit": 0.0, "Credit": ht_v},
+            ]
+            if tva_v > 0:
+                ec.append({"Date": dt_p, "Journal": "VE", "Piece": num_p, "Compte": "443100", "Libelle": f"TVA facturée {tiers}", "Debit": 0.0, "Credit": tva_v})
+            enregistrer_operation_comptable(ec, f"Import Auto ({r.get('Fichier', num_p)})")
+            creer_titre_ouvert("Client (411)", num_p, tiers, dt_p, 30, ttc_v)
+        nb_ok += 1
+    return nb_ok
 
 
 def afficher(ctx):
@@ -29,46 +161,70 @@ def afficher(ctx):
     creer_titre_ouvert = ctx["creer_titre_ouvert"]
     detecter_identite_document = ctx["detecter_identite_document"]
 
+    if "fichiers_auto_comptabilises" not in st.session_state:
+        st.session_state["fichiers_auto_comptabilises"] = set()
+
     sp2_1, sp2_2, sp2_3, sp2_4 = st.tabs([
-        "🧾 2.1 Saisie, OCR Photo/PDF & Précompte TVA",
+        "⚡ 2.1 Import Multi-Pièces & Saisie Instantanée",
         "📄 2.2 Facturation Client & PDF",
         "🏗️ 2.3 Immobilisations & Dotations",
         "🤝 2.4 Rapprochement Tiers (Modèle DAF)"
     ])
 
     with sp2_1:
-        st.subheader("🧾 Saisie Comptable Rapide, Scan OCR (PDF / Image) & Contrôle Fiscal NINEA")
-        c_ocr1, c_ocr2 = st.columns([2, 3])
-        texte_extrait = ""
-        with c_ocr1:
-            fichier_scan = st.file_uploader(
-                "Scanner une facture ou reçu (PDF, JPG, PNG) :",
-                type=["pdf", "jpg", "jpeg", "png"],
-                key="scan_piece2"
-            )
-            if fichier_scan is not None:
-                if fichier_scan.name.lower().endswith(".pdf"):
-                    try:
-                        import pdfplumber
-                        with pdfplumber.open(fichier_scan) as pdf_f:
-                            for p_f in pdf_f.pages:
-                                t = p_f.extract_text()
-                                if t:
-                                    texte_extrait += t + "\n"
-                    except Exception:
-                        texte_extrait = ""
-                elif fichier_scan.name.lower().endswith((".jpg", ".jpeg", ".png")) and pytesseract is not None:
-                    try:
-                        img_ocr = Image.open(fichier_scan)
-                        texte_extrait = pytesseract.image_to_string(img_ocr, lang="fra+eng")
-                    except Exception:
-                        texte_extrait = ""
+        st.subheader("⚡ Import Multi-Documents Justificatifs & Comptabilisation Instantanée SYSCOHADA")
+        st.info("🚀 **Importez simultanément plusieurs factures, reçus ou justificatifs (PDF, JPG, PNG, Excel/CSV) :** l'IA extrait automatiquement les montants, comptes et NINEA, et génère immédiatement les écritures dans le Journal Central.")
 
-                if texte_extrait:
-                    detecter_identite_document(texte_extrait, fichier_scan.name)
-                    st.text_area("Texte extrait par OCR :", value=texte_extrait[:800], height=130, key="ocr_txt_view")
+        mode_auto_inst = st.checkbox(
+            "⚡ Comptabiliser automatiquement et instantanément dès le chargement des fichiers (sans clic supplémentaire)",
+            value=True,
+            key="chk_auto_inst2"
+        )
 
-        with c_ocr2:
+        fichiers_lot = st.file_uploader(
+            "Glissez-déposez un ou plusieurs documents justificatifs (PDF, Photos JPG/PNG, Excel, CSV) :",
+            type=["pdf", "jpg", "jpeg", "png", "xlsx", "xls", "csv"],
+            accept_multiple_files=True,
+            key="up_lot_pieces2"
+        )
+
+        if fichiers_lot:
+            resultats_lot = []
+            nouveaux_a_compta = []
+            for f_item in fichiers_lot:
+                res_doc = analyser_document_comptable_ia(f_item, dos.get("raison_sociale", ""), nettoyer_montant)
+                if res_doc["Texte_Brut"]:
+                    detecter_identite_document(res_doc["Texte_Brut"], f_item.name)
+                resultats_lot.append({k: v for k, v in res_doc.items() if k != "Texte_Brut"})
+
+                cle_f = f"{dos['raison_sociale']}_{f_item.name}_{f_item.size}"
+                if cle_f not in st.session_state["fichiers_auto_comptabilises"]:
+                    nouveaux_a_compta.append((cle_f, res_doc))
+
+            df_lot_vue = pd.DataFrame(resultats_lot)
+
+            if mode_auto_inst and nouveaux_a_compta:
+                df_nouv = pd.DataFrame([x[1] for x in nouveaux_a_compta])
+                nb_inj = comptabiliser_lot_pieces(df_nouv, enregistrer_operation_comptable, creer_titre_ouvert)
+                for cle_f, _ in nouveaux_a_compta:
+                    st.session_state["fichiers_auto_comptabilises"].add(cle_f)
+                if nb_inj > 0:
+                    st.success(f"🎉 **{nb_inj} document(s) justificatif(s) analysé(s) et comptabilisé(s) instantanément dans le Journal Général Central !**")
+
+            st.markdown("**📋 Récapitulatif des documents importés (Modifiable si besoin) :**")
+            df_lot_edit = st.data_editor(df_lot_vue, num_rows="dynamic", use_container_width=True, key="ed_lot_p2")
+
+            if not mode_auto_inst:
+                if st.button("✅ Comptabiliser tout le lot dans le Journal Central", type="primary", key="btn_compta_lot2"):
+                    nb_man = comptabiliser_lot_pieces(df_lot_edit, enregistrer_operation_comptable, creer_titre_ouvert)
+                    st.success(f"✅ {nb_man} pièce(s) comptabilisée(s) dans le Journal Central !")
+
+        if not st.session_state["journal_central"].empty:
+            with st.expander("📒 Aperçu en direct des dernières écritures générées dans le Journal Central", expanded=True):
+                st.dataframe(st.session_state["journal_central"].tail(12), use_container_width=True)
+
+        st.divider()
+        with st.expander("✍️ Saisie Manuelle Unitaire & Attestation Précompte TVA (NINEA ...1)", expanded=not bool(fichiers_lot)):
             nature_op = st.radio("Type de pièce comptable :", [
                 "📥 Facture d'Achat / Frais Fournisseur (Journal AC)",
                 "📤 Facture de Vente / Prestation Client (Journal VE)"
@@ -103,30 +259,14 @@ def afficher(ctx):
             k_s3.metric("Net à Payer Tiers", fmt_fcfa(mnt_ht if est_precompte else mnt_ttc))
 
             if st.button("✅ Comptabiliser la Pièce dans le Journal Central", type="primary", key="btn_val_p2"):
-                if "Achat" in nature_op:
-                    ecritures = [
-                        {"Date": dt_piece, "Journal": "AC", "Piece": num_piece, "Compte": cpt_charge_prod, "Libelle": f"Achat {tiers_nom} ({num_piece})", "Debit": mnt_ht, "Credit": 0.0},
-                    ]
-                    if mnt_tva > 0:
-                        ecritures.append({"Date": dt_piece, "Journal": "AC", "Piece": num_piece, "Compte": "445200", "Libelle": f"TVA déductible {tiers_nom}", "Debit": mnt_tva, "Credit": 0.0})
-                    if est_precompte:
-                        ecritures.append({"Date": dt_piece, "Journal": "AC", "Piece": num_piece, "Compte": "401000", "Libelle": f"Fournisseur {tiers_nom} (Net HT)", "Debit": 0.0, "Credit": mnt_ht})
-                        ecritures.append({"Date": dt_piece, "Journal": "AC", "Piece": num_piece, "Compte": "444100", "Libelle": f"TVA précomptée à reverser ({tiers_nom})", "Debit": 0.0, "Credit": mnt_tva})
-                        creer_titre_ouvert("Fournisseur (401)", num_piece, tiers_nom, dt_piece, echeance_j, mnt_ht)
-                    else:
-                        ecritures.append({"Date": dt_piece, "Journal": "AC", "Piece": num_piece, "Compte": "401000", "Libelle": f"Fournisseur {tiers_nom} (TTC)", "Debit": 0.0, "Credit": mnt_ttc})
-                        creer_titre_ouvert("Fournisseur (401)", num_piece, tiers_nom, dt_piece, echeance_j, mnt_ttc)
-                    enregistrer_operation_comptable(ecritures, "Journal Achats")
-                else:
-                    ecritures = [
-                        {"Date": dt_piece, "Journal": "VE", "Piece": num_piece, "Compte": "411000", "Libelle": f"Client {tiers_nom} ({num_piece})", "Debit": mnt_ttc, "Credit": 0.0},
-                        {"Date": dt_piece, "Journal": "VE", "Piece": num_piece, "Compte": cpt_charge_prod, "Libelle": f"Vente / Prestation {tiers_nom}", "Debit": 0.0, "Credit": mnt_ht},
-                    ]
-                    if mnt_tva > 0:
-                        ecritures.append({"Date": dt_piece, "Journal": "VE", "Piece": num_piece, "Compte": "443100", "Libelle": f"TVA facturée {tiers_nom}", "Debit": 0.0, "Credit": mnt_tva})
-                    enregistrer_operation_comptable(ecritures, "Journal Ventes")
-                    creer_titre_ouvert("Client (411)", num_piece, tiers_nom, dt_piece, echeance_j, mnt_ttc)
-
+                df_unitaire = pd.DataFrame([{
+                    "Fichier": num_piece,
+                    "Type": "Achat (AC)" if "Achat" in nature_op else "Vente (VE)",
+                    "Date": dt_piece, "Piece": num_piece, "Tiers": tiers_nom,
+                    "NINEA": ninea_tiers, "Compte_Imput": cpt_charge_prod,
+                    "HT": mnt_ht, "TVA": mnt_tva, "TTC": mnt_ttc
+                }])
+                comptabiliser_lot_pieces(df_unitaire, enregistrer_operation_comptable, creer_titre_ouvert)
                 st.success(f"✅ Écriture {num_piece} comptabilisée et ajoutée au suivi des échéances !")
 
             if est_precompte:

@@ -5,16 +5,13 @@ from datetime import datetime
 from fpdf import FPDF
 from openpyxl.styles import Font, PatternFill, Alignment, Border, Side
 
-
 def fmt_fcfa(val):
     return f"{val:,.0f} FCFA".replace(",", " ")
-
 
 def fmt_m_fcfa(val):
     if abs(val) >= 1_000_000:
         return f"{val / 1_000_000:,.2f} M FCFA".replace(",", " ").replace(".", ",")
     return fmt_fcfa(val)
-
 
 def construire_etats_financiers_syscohada(jc_df):
     soldes_d = {}
@@ -76,7 +73,7 @@ def construire_etats_financiers_syscohada(jc_df):
     impots_resultat = sum_deb(("89",))
     resultat_net = rao + rhao - impots_resultat
 
-    # --- BILAN ACTIF (Affectation stricte SYSCOHADA sans compensation) ---
+    # --- BILAN ACTIF ---
     immo_incorp_brut = sum_deb(("21",))
     immo_incorp_amort = sum_cred(("281", "291"))
     immo_corp_brut = sum_deb(("22", "23", "24"))
@@ -105,7 +102,7 @@ def construire_etats_financiers_syscohada(jc_df):
 
     total_actif_net = actif_immo_net + actif_circulant_net + tresorerie_actif
 
-    # --- BILAN PASSIF (Uniquement les comptes légitimes de Passif SYSCOHADA) ---
+    # --- BILAN PASSIF ---
     capital = sum_cred(("101", "102", "103", "104")) - sum_deb(("109",))
     reserves_report = sum_cred(("11", "12")) - sum_deb(("12",))
     subventions_prov_reg = sum_cred(("14", "15"))
@@ -168,7 +165,7 @@ def construire_etats_financiers_syscohada(jc_df):
                 "compte": cpt,
                 "montant": mnt,
                 "titre": f"Solde créditeur anormal sur client ordinaire `{cpt}` ({fmt_fcfa(mnt)})",
-                "explication": "En SYSCOHADA, un compte 411 ne doit pas rester créditeur à la clôture (ce qui crée un écart de présentation au bilan). S'il s'agit d'un acompte reçu sur commande non encore facturée, il doit être porté au compte 419100 (avec collecte de la TVA exigible sur acomptes le cas échéant).",
+                "explication": "En SYSCOHADA, un compte 411 ne doit pas rester créditeur à la clôture (ce qui crée un écart de présentation au bilan). S'il s'agit d'un acompte reçu sur commande non encore facturée, il doit être porté au compte 419100.",
                 "options_legales": [
                     "419100 - Clients, avances et acomptes reçus sur commandes (Reclassement normatif SYSCOHADA)",
                     "706000 - Prestations de services / Ventes (Facture définitive omise - joindre facture client)"
@@ -183,7 +180,7 @@ def construire_etats_financiers_syscohada(jc_df):
                 "compte": cpt,
                 "montant": mnt,
                 "titre": f"Compte d'attente `{cpt}` non soldé ({fmt_fcfa(mnt)})",
-                "explication": "Tout compte 471 doit être apuré avant clôture sur la base de pièces justificatives probantes (sans pièce, la charge n'est pas déductible fiscalement). Choisissez l'imputation réelle correspondant aux pièces retrouvées :",
+                "explication": "Tout compte 471 doit être apuré avant clôture sur la base de pièces justificatives probantes. Choisissez l'imputation réelle correspondant aux pièces retrouvées :",
                 "options_legales": [
                     "601000 - Achats de marchandises / Matières (Facture fournisseur retrouvée)",
                     "622000 - Locations, entretien et services extérieurs (Facture prestataire retrouvée)",
@@ -291,7 +288,6 @@ def construire_etats_financiers_syscohada(jc_df):
         "tot_d_brut": tot_d_brut,
         "tot_c_brut": tot_c_brut
     }
-
 
 def exporter_etats_syscohada_excel(dos, etats):
     buf = io.BytesIO()
@@ -402,7 +398,6 @@ def exporter_etats_syscohada_excel(dos, etats):
 
     return buf.getvalue()
 
-
 def exporter_etats_syscohada_pdf(dos, etats, nettoyer_texte_pdf):
     pdf = FPDF()
     pdf.set_auto_page_break(auto=True, margin=14)
@@ -490,8 +485,6 @@ def exporter_etats_syscohada_pdf(dos, etats, nettoyer_texte_pdf):
         pdf.ln()
 
     return bytes(pdf.output())
-
-
 def afficher(ctx):
     dos = ctx["dos"]
     lire_un_fichier = ctx["lire_un_fichier"]
@@ -672,46 +665,56 @@ def afficher(ctx):
                             st.markdown(f"**{diag['severite']} — {diag['titre']}**")
                             st.write(diag["explication"])
 
-                            r_c1, r_c2 = st.columns(2)
+                            r_c1, r_c2, r_c3 = st.columns([2, 2, 2])
                             with r_c1:
                                 choix_cpt_reg = st.selectbox(
-                                    "1. Imputation comptable SYSCOHADA conforme aux pièces :",
+                                    "1. Imputation SYSCOHADA conforme :",
                                     diag["options_legales"],
                                     key=f"sel_opt_ia_{idx_d}_{diag['compte']}"
                                 )
                             with r_c2:
+                                pj_files = st.file_uploader(
+                                    "2. Joindre pièce(s) justificative(s) :",
+                                    type=["pdf", "jpg", "jpeg", "png", "xlsx", "csv"],
+                                    accept_multiple_files=True,
+                                    key=f"up_pj_ia_{idx_d}_{diag['compte']}"
+                                )
+                            with r_c3:
+                                ref_auto = ", ".join([f.name for f in pj_files]) if pj_files else ""
                                 ref_piece_justif = st.text_input(
-                                    "2. Réf. Pièce Justificative obligatoire :",
+                                    "3. Réf. Pièce Justificative :",
+                                    value=ref_auto,
                                     placeholder="Ex: Facture N°..., Reçu..., PV...",
                                     key=f"ref_pj_ia_{idx_d}_{diag['compte']}"
                                 )
 
                             if st.button(f"✅ Valider l'OD de Régularisation ({fmt_fcfa(diag['montant'])})", key=f"btn_fix_ia_{idx_d}_{diag['compte']}", type="primary"):
-                                if not ref_piece_justif.strip():
-                                    st.warning("⛔ Exigence Commissaire aux Comptes / DGID : Veuillez renseigner la référence exacte de la pièce justificative avant de passer l'écriture.")
+                                if not ref_piece_justif.strip() and not pj_files:
+                                    st.warning("⛔ Exigence Commissaire aux Comptes / DGID : Veuillez joindre le document justificatif ou saisir sa référence exacte avant de passer l'écriture.")
                                 else:
                                     mnt_fix = diag["montant"]
                                     cpt_fix = diag["compte"]
                                     cpt_cible = choix_cpt_reg.split(" - ")[0].strip()
                                     lib_cible = choix_cpt_reg.split(" - ")[1].split("(")[0].strip()
-                                    piece_od = f"OD-REG-{ref_piece_justif.strip()[:15]}"
+                                    ref_finale = ref_piece_justif.strip() or ref_auto
+                                    piece_od = f"OD-REG-{ref_finale[:15]}"
 
                                     if diag["type"] in ["CAISSE_CREDITRICE", "CLIENT_CREDITEUR"]:
                                         enregistrer_operation_comptable([
-                                            {"Date": dt_reg_ia, "Journal": "OD", "Piece": piece_od, "Compte": cpt_fix, "Libelle": f"Régul. {cpt_fix} -> {lib_cible} (PJ: {ref_piece_justif})", "Debit": mnt_fix, "Credit": 0.0},
-                                            {"Date": dt_reg_ia, "Journal": "OD", "Piece": piece_od, "Compte": cpt_cible, "Libelle": f"{lib_cible} (PJ: {ref_piece_justif})", "Debit": 0.0, "Credit": mnt_fix},
-                                        ], f"OD Révision ({ref_piece_justif})")
+                                            {"Date": dt_reg_ia, "Journal": "OD", "Piece": piece_od, "Compte": cpt_fix, "Libelle": f"Régul. {cpt_fix} -> {lib_cible} (PJ: {ref_finale})", "Debit": mnt_fix, "Credit": 0.0},
+                                            {"Date": dt_reg_ia, "Journal": "OD", "Piece": piece_od, "Compte": cpt_cible, "Libelle": f"{lib_cible} (PJ: {ref_finale})", "Debit": 0.0, "Credit": mnt_fix},
+                                        ], f"OD Révision ({ref_finale})")
                                     elif diag["type"] in ["COMPTE_ATTENTE", "FOURNISSEUR_DEBITEUR"]:
                                         enregistrer_operation_comptable([
-                                            {"Date": dt_reg_ia, "Journal": "OD", "Piece": piece_od, "Compte": cpt_cible, "Libelle": f"{lib_cible} (PJ: {ref_piece_justif})", "Debit": mnt_fix, "Credit": 0.0},
-                                            {"Date": dt_reg_ia, "Journal": "OD", "Piece": piece_od, "Compte": cpt_fix, "Libelle": f"Apurement {cpt_fix} (PJ: {ref_piece_justif})", "Debit": 0.0, "Credit": mnt_fix},
-                                        ], f"OD Révision ({ref_piece_justif})")
+                                            {"Date": dt_reg_ia, "Journal": "OD", "Piece": piece_od, "Compte": cpt_cible, "Libelle": f"{lib_cible} (PJ: {ref_finale})", "Debit": mnt_fix, "Credit": 0.0},
+                                            {"Date": dt_reg_ia, "Journal": "OD", "Piece": piece_od, "Compte": cpt_fix, "Libelle": f"Apurement {cpt_fix} (PJ: {ref_finale})", "Debit": 0.0, "Credit": mnt_fix},
+                                        ], f"OD Révision ({ref_finale})")
                                     elif diag["type"] == "DESEQUILIBRE_JOURNAL":
                                         if etats["tot_d_brut"] > etats["tot_c_brut"]:
-                                            enregistrer_operation_comptable([{"Date": dt_reg_ia, "Journal": "OD", "Piece": piece_od, "Compte": cpt_cible, "Libelle": f"Équilibrage sur PJ: {ref_piece_justif}", "Debit": 0.0, "Credit": mnt_fix}], "OD Révision")
+                                            enregistrer_operation_comptable([{"Date": dt_reg_ia, "Journal": "OD", "Piece": piece_od, "Compte": cpt_cible, "Libelle": f"Équilibrage sur PJ: {ref_finale}", "Debit": 0.0, "Credit": mnt_fix}], "OD Révision")
                                         else:
-                                            enregistrer_operation_comptable([{"Date": dt_reg_ia, "Journal": "OD", "Piece": piece_od, "Compte": cpt_cible, "Libelle": f"Équilibrage sur PJ: {ref_piece_justif}", "Debit": mnt_fix, "Credit": 0.0}], "OD Révision")
-                                    st.success(f"✅ Écriture d'OD enregistrée avec référence justificative `{ref_piece_justif}` !")
+                                            enregistrer_operation_comptable([{"Date": dt_reg_ia, "Journal": "OD", "Piece": piece_od, "Compte": cpt_cible, "Libelle": f"Équilibrage sur PJ: {ref_finale}", "Debit": mnt_fix, "Credit": 0.0}], "OD Révision")
+                                    st.success(f"✅ Écriture d'OD enregistrée avec pièce justificative `{ref_finale}` !")
                                     st.rerun()
 
             ek1, ek2, ek3, ek4 = st.columns(4)
