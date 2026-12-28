@@ -3,7 +3,6 @@ import pandas as pd
 from datetime import datetime
 from fpdf import FPDF
 
-
 def afficher(ctx):
     pays_actif = ctx["pays_actif"]
     enregistrer_operation_comptable = ctx["enregistrer_operation_comptable"]
@@ -51,23 +50,46 @@ def afficher(ctx):
 
     with sp4_2:
         st.subheader(f"🏛️ Formulaire Officiel de Télédéclaration Mensuelle — {'DGID e-Tax (Sénégal)' if 'SN' in pays_actif else 'DGI e-Impôts (Côte d Ivoire)'}")
+
+        jc_fisc = st.session_state["journal_central"]
+        ca_auto, tva_ded_auto, tva_prec_auto, ir_sal_auto, cfce_auto = 0.0, 0.0, 0.0, 220000.0, 75000.0
+        if not jc_fisc.empty:
+            c_str = jc_fisc["Compte"].astype(str)
+            ca_auto = float(jc_fisc.loc[c_str.str.startswith("70"), "Credit"].sum() - jc_fisc.loc[c_str.str.startswith("70"), "Debit"].sum())
+            tva_ded_auto = float(jc_fisc.loc[c_str.str.startswith("445"), "Debit"].sum() - jc_fisc.loc[c_str.str.startswith("445"), "Credit"].sum())
+            tva_prec_auto = float(jc_fisc.loc[c_str.str.startswith("4441"), "Credit"].sum() - jc_fisc.loc[c_str.str.startswith("4441"), "Debit"].sum())
+            ir_j = float(jc_fisc.loc[c_str.str.startswith("447"), "Credit"].sum() - jc_fisc.loc[c_str.str.startswith("447"), "Debit"].sum())
+            if ir_j > 0:
+                ir_sal_auto = ir_j
+            ms_j = float(jc_fisc.loc[c_str.str.startswith("661"), "Debit"].sum())
+            if ms_j > 0:
+                cfce_auto = round(ms_j * 0.03, 0)
+
+        if st.button("⚡ Extraire & Pré-remplir automatiquement depuis le Journal Central", key="btn_autofill_etax"):
+            st.session_state["l01_ca"] = max(0.0, ca_auto)
+            st.session_state["l05_ded"] = max(0.0, tva_ded_auto)
+            st.session_state["tva_pr_rev"] = max(0.0, tva_prec_auto)
+            st.session_state["vrs_ir4"] = max(0.0, ir_sal_auto)
+            st.session_state["vrs_cfce4"] = max(0.0, cfce_auto)
+            st.success("✅ Déclaration pré-remplie à partir des comptes 70x, 445, 4441 et 447 du Journal Central !")
+
         periode_fisc = st.text_input("Période fiscale déclarée (Mois / Année) :", value=datetime.now().strftime("%m/%Y"), key="per_fisc4")
         f_col1, f_col2 = st.columns(2)
         with f_col1:
             st.markdown("**Volet A : Déclaration TVA (18 %)**")
-            l01_ca_tot = st.number_input("Ligne 01 - Chiffre d'Affaires Total HT du mois :", min_value=0.0, step=100000.0, key="l01_ca")
+            l01_ca_tot = st.number_input("Ligne 01 - Chiffre d'Affaires Total HT du mois :", min_value=0.0, value=max(0.0, ca_auto), step=100000.0, key="l01_ca")
             l02_ca_exo = st.number_input("Ligne 02 - Chiffre d'Affaires Exonéré / Exportations :", min_value=0.0, step=50000.0, key="l02_exo")
             l03_base = max(0.0, l01_ca_tot - l02_ca_exo)
             l04_tva_brut = round(l03_base * 0.18, 0)
-            l05_tva_ded = st.number_input("Ligne 05 - TVA Déductible sur achats & frais (445) :", min_value=0.0, step=10000.0, key="l05_ded")
+            l05_tva_ded = st.number_input("Ligne 05 - TVA Déductible sur achats & frais (445) :", min_value=0.0, value=max(0.0, tva_ded_auto), step=10000.0, key="l05_ded")
             l06_cred_ant = st.number_input("Ligne 06 - Crédit de TVA reporté (Mois M-1) :", min_value=0.0, step=10000.0, key="l06_cred")
-            tva_precomp_rev = st.number_input("TVA Précomptée sur fournisseurs à reverser (4441) :", min_value=0.0, step=10000.0, key="tva_pr_rev")
+            tva_precomp_rev = st.number_input("TVA Précomptée sur fournisseurs à reverser (4441) :", min_value=0.0, value=max(0.0, tva_prec_auto), step=10000.0, key="tva_pr_rev")
             tva_nette_a_payer = (l04_tva_brut - l05_tva_ded - l06_cred_ant) + tva_precomp_rev
 
         with f_col2:
             st.markdown("**Volet B & C : Retenues Salaires & Tiers (BRS / BNC)**")
-            vrs_ir = st.number_input("Retenue IR / ITS sur Salaires (447) :", min_value=0.0, value=220000.0, step=10000.0, key="vrs_ir4")
-            vrs_cfce = st.number_input("CFCE Employeur (3 %) / FDFP :", min_value=0.0, value=75000.0, step=5000.0, key="vrs_cfce4")
+            vrs_ir = st.number_input("Retenue IR / ITS sur Salaires (447) :", min_value=0.0, value=ir_sal_auto, step=10000.0, key="vrs_ir4")
+            vrs_cfce = st.number_input("CFCE Employeur (3 %) / FDFP :", min_value=0.0, value=cfce_auto, step=5000.0, key="vrs_cfce4")
             base_ret_tiers = st.number_input("Base honoraires / prestations soumises à retenue (BRS 5 % SN / BNC 7,5 % CI) :", min_value=0.0, step=50000.0, key="base_ret4")
             taux_ret = 0.05 if "SN" in pays_actif else 0.075
             mnt_ret_tiers = round(base_ret_tiers * taux_ret, 0)

@@ -449,7 +449,7 @@ def afficher(ctx):
     sp5_1, sp5_2, sp5_3, sp5_4 = st.tabs([
         "📊 5.1 Audit Financier, Détection Fraude & Note Comité",
         "📞 5.2 Recouvrement Universel (OHADA / CIMA)",
-        "🤖 5.3 Copilote IA & Audit SYSCOHADA",
+        "📚 5.3 Encyclopédie 30 Opérations SYSCOHADA / Sénégal",
         "🔔 5.4 Veille & Mises à Jour (Validation)"
     ])
 
@@ -935,18 +935,204 @@ def afficher(ctx):
                 st.download_button("📄 Télécharger Mise en Demeure PDF", data=bytes(pdf_md.output()), file_name=f"Relance_{cli_rel.replace(' ', '_')}.pdf", mime="application/pdf")
 
     with sp5_3:
-        st.subheader("🤖 Copilote IA Comptable & Fiscal SYSCOHADA")
-        question_ia = st.text_input("Posez une question comptable ou fiscale (ex: caution, précompte TVA, BRS, FR/BFR, caisse créditrice) :", key="q_ia5")
-        if question_ia:
-            ql = question_ia.lower()
-            if "precompte" in ql or "précompte" in ql or "ninea" in ql:
-                st.info("📘 **Précompte TVA (CGI Sénégal) :** Code NINEA finissant par `1` (CGU) = paiement strict en HT (`Crédit 401`) et retenue 100 % TVA au `Crédit 4441` pour reversement sur `e-Tax`.")
-            elif "caution" in ql:
-                st.info("📘 **Cautions de marchés :** Débit `275` (Dépôts et cautionnements) par Crédit `521` (Banque).")
-            elif "caisse" in ql:
-                st.info("📘 **Caisse créditrice (`571`) :** Strictement interdite en SYSCOHADA. Elle traduit soit des recettes espèces non comptabilisées, soit des apports de l'exploitant non enregistrés (`Crédit 104` ou `462`). Risque élevé de rejet de comptabilité lors d'un contrôle fiscal.")
-            else:
-                st.info("📘 **Conseil IA :** Importez la balance et/ou les relevés du client dans l'onglet **5.1** pour obtenir le diagnostic complet, la détection de fraude et la note prête à lire en comité.")
+        st.subheader("📚 Encyclopédie Pratique des 30 Opérations Courantes (SYSCOHADA Révisé / Sénégal)")
+        st.caption("Sélectionnez une catégorie puis une opération pour voir immédiatement les numéros de comptes Débit / Crédit et le réflexe fiscal DGID / CAC.")
+
+        encyclopedie_30 = {
+            "🛒 A. Achats, Ventes & TVA (Opérations 1 à 8)": {
+                "01. Achat de marchandises (Négoce) à crédit avec TVA 18 %": (
+                    "**Journal AC :**\n"
+                    "- **DÉBIT `601100`** (Achats de marchandises) : Montant HT\n"
+                    "- **DÉBIT `445200`** (TVA récupérable sur achats) : TVA 18 %\n"
+                    "- **CRÉDIT `401100`** (Fournisseurs ordinaires) : Montant TTC."
+                ),
+                "02. Achat de matériaux de construction / matières premières (BTP / Production)": (
+                    "**Journal AC :**\n"
+                    "- **DÉBIT `602100`** (Achats de matières premières et fournitures liées) : Montant HT\n"
+                    "- **DÉBIT `445200`** (TVA récupérable) : TVA 18 %\n"
+                    "- **CRÉDIT `401100`** (Fournisseurs) : Montant TTC.\n"
+                    "💡 *Ne jamais mettre les matériaux BTP en `601` pour ne pas fausser la marge commerciale.*"
+                ),
+                "03. Achat avec Précompte TVA (Fournisseur NINEA finissant par 1 — Régime CGU)": (
+                    "**Journal AC :**\n"
+                    "- **DÉBIT `601/602/605`** : Montant HT\n"
+                    "- **DÉBIT `445200`** (TVA déductible) : TVA 18 %\n"
+                    "- **CRÉDIT `401100`** (Fournisseur) : **Montant HT uniquement** (net à payer au fournisseur)\n"
+                    "- **CRÉDIT `444100`** (État, TVA précomptée à reverser) : Montant de la TVA.\n"
+                    "⚠️ *Délivrer obligatoirement l'Attestation de Précompte TVA au fournisseur.*"
+                ),
+                "04. Vente de marchandises ou prestation de services avec TVA 18 %": (
+                    "**Journal VE :**\n"
+                    "- **DÉBIT `411100`** (Clients ordinaires) : Montant TTC\n"
+                    "- **CRÉDIT `701100`** (Ventes marchandises) ou **`704000`** (Travaux BTP) ou **`706000`** (Services) : Montant HT\n"
+                    "- **CRÉDIT `443100`** (TVA facturée sur ventes) : TVA 18 %."
+                ),
+                "05. Retenue de Garantie BTP (5 % bloqué par le client pendant 12 mois)": (
+                    "**Journal VE (à la facturation) :**\n"
+                    "- **DÉBIT `411100`** (Clients ordinaires) : 95 % du TTC\n"
+                    "- **DÉBIT `411700`** (Clients, retenues de garantie) : 5 % du TTC\n"
+                    "- **CRÉDIT `704000`** (Travaux facturés) : 100 % du HT\n"
+                    "- **CRÉDIT `443100`** (TVA facturée) : 100 % de la TVA.\n"
+                    "💡 *À la réception définitive (12 mois après) : Débit `521` Banque / Crédit `411700`.*"
+                ),
+                "06. Acompte versé à un fournisseur avant livraison (Commande en cours)": (
+                    "**Journal BQ / CA :**\n"
+                    "- **DÉBIT `409100`** (Fournisseurs, avances et acomptes versés) : Montant versé\n"
+                    "- **CRÉDIT `521000`** (Banque) ou **`57100`** (Caisse).\n"
+                    "💡 *À réception de la facture finale : Solder `409100` au crédit par le débit de `401100`.*"
+                ),
+                "07. Acompte reçu d'un client avant facturation définitive": (
+                    "**Journal BQ / CA :**\n"
+                    "- **DÉBIT `521000`** (Banque) : Montant encaissé\n"
+                    "- **CRÉDIT `419100`** (Clients, avances et acomptes reçus) : Montant encaissé.\n"
+                    "💡 *Pour une prestation de services, la TVA sur l'acompte encaissé est exigible dès l'encaissement.*"
+                ),
+                "08. Facture d'avoir / Rabais, Remise, Ristourne (RRR) accordé à un client": (
+                    "**Journal VE (Avoir) :**\n"
+                    "- **DÉBIT `709100`** (RRR accordés par l'entreprise) : Montant HT de la remise\n"
+                    "- **DÉBIT `443100`** (TVA facturée — régularisation) : TVA 18 %\n"
+                    "- **CRÉDIT `411100`** (Clients) : Montant TTC de l'avoir."
+                ),
+            },
+            "🏢 B. Charges Externes, Loyers & Retenues Fiscales (Opérations 9 à 15)": {
+                "09. Prestataire / Consultant sans NINEA réel (Retenue BRS 5 % SN / BNC 7,5 % CI)": (
+                    "**Journal AC :**\n"
+                    "- **DÉBIT `632400`** (Honoraires / Prestations extérieures) : Montant Brut\n"
+                    "- **CRÉDIT `401100`** (Fournisseur) : 95 % (SN) ou 92,5 % (CI)\n"
+                    "- **CRÉDIT `447800`** (État, retenues à la source BRS/BNC) : 5 % (SN) ou 7,5 % (CI).\n"
+                    "⚠️ *Sans cette retenue, la DGID rejette la déductibilité de la charge en contrôle fiscal.*"
+                ),
+                "10. Loyer commercial versé à un propriétaire bailleur personne physique (Retenue 5 % SN)": (
+                    "**Journal AC :**\n"
+                    "- **DÉBIT `622200`** (Locations de bâtiments) : Loyer Brut\n"
+                    "- **CRÉDIT `401100`** (Bailleur) : 95 % du loyer (si loyer mensuel >= seuil légal CGI Sénégal)\n"
+                    "- **CRÉDIT `447800`** (État, retenue sur loyers) : 5 % à reverser sur e-Tax."
+                ),
+                "11. Facture SENELEC, SDE/SEN'EAU, Carburant & Fournitures de bureau": (
+                    "**Journal AC :**\n"
+                    "- **DÉBIT `605100`** (Eau), **`605200`** (Électricité), **`605300`** (Carburant) ou **`605500`** (Fournitures bureau) : HT\n"
+                    "- **DÉBIT `445200`** (TVA récupérable — attention : TVA non récupérable sur véhicules de tourisme)\n"
+                    "- **CRÉDIT `401100`** (Fournisseur) : TTC."
+                ),
+                "12. Frais de télécommunications & Internet (Orange, Sonatel, Free)": (
+                    "**Journal AC :**\n"
+                    "- **DÉBIT `628100`** (Frais de téléphone) ou **`628800`** (Internet / Fibre) : Montant HT\n"
+                    "- **DÉBIT `445400`** (TVA récupérable sur services) : TVA 18 %\n"
+                    "- **CRÉDIT `401100`** (Opérateur) : Montant TTC."
+                ),
+                "13. Prime d'assurance annuelle (Véhicules utilitaires, locaux, RC Pro)": (
+                    "**Journal AC :**\n"
+                    "- **DÉBIT `625100`** (Assurances multirisques) ou **`625200`** (Assurances matériel de transport) : Prime totale (exonérée de TVA, soumise à taxe sur conventions d'assurance incluse)\n"
+                    "- **CRÉDIT `401100`** (Compagnie / Courtier) : Montant total."
+                ),
+                "14. Entretien, vidange et réparation d'un véhicule ou local": (
+                    "**Journal AC :**\n"
+                    "- **DÉBIT `624100`** (Entretien biens immobiliers) ou **`624200`** (Entretien matériel transport) : HT\n"
+                    "- **DÉBIT `445400`** (TVA récupérable sur services) : TVA 18 %\n"
+                    "- **CRÉDIT `401100`** (Garage / Prestataire) : TTC."
+                ),
+                "15. Paiement de la Patente / Contribution Économique Locale (CEL) & Droits de timbre": (
+                    "**Journal OD / BQ :**\n"
+                    "- **DÉBIT `641200`** (Patentes, licences et taxes annexes) ou **`646200`** (Droits de timbre) : Montant payé\n"
+                    "- **CRÉDIT `521000`** (Banque) ou **`442000`** (État, autres impôts et taxes)."
+                ),
+            },
+            "🏦 C. Trésorerie, Banques & Cautions (Opérations 16 à 21)": {
+                "16. Frais bancaires, commissions de tenue de compte & TOB (17 % Sénégal)": (
+                    "**Journal BQ (Avis de débit) :**\n"
+                    "- **DÉBIT `631800`** (Autres frais bancaires) : Montant HT\n"
+                    "- **DÉBIT `445400`** (TVA / TOB récupérable) : TOB 17 %\n"
+                    "- **CRÉDIT `521000`** (Banque) : Total TTC prélevé."
+                ),
+                "17. Agios et intérêts débiteurs sur découvert bancaire": (
+                    "**Journal BQ :**\n"
+                    "- **DÉBIT `674500`** (Intérêts bancaires et sur opérations de financement) : Montant HT\n"
+                    "- **DÉBIT `445400`** (TOB 17 % si applicable) : Taxe\n"
+                    "- **CRÉDIT `521000`** (Banque) : Total prélevé."
+                ),
+                "18. Caution de soumission ou de bonne exécution bloquée par la banque": (
+                    "**Journal BQ :**\n"
+                    "- **DÉBIT `275100`** (Dépôts et cautionnements versés) : Montant bloqué\n"
+                    "- **CRÉDIT `521000`** (Banque) : Montant bloqué.\n"
+                    "💡 *À la mainlevée du marché : Débit `521000` / Crédit `275100`.*"
+                ),
+                "19. Approvisionnement de la Caisse depuis la Banque (Retrait d'espèces)": (
+                    "**Journal BQ / CA (via compte de virement interne `585000`) :**\n"
+                    "- Étape 1 (Banque) : **DÉBIT `585000`** / **CRÉDIT `521000`**\n"
+                    "- Étape 2 (Caisse) : **DÉBIT `57100`** / **CRÉDIT `585000`**.\n"
+                    "💡 *Le compte `585000` doit toujours revenir à 0 FCFA.*"
+                ),
+                "20. Encaissement client par Wave ou Orange Money": (
+                    "**Journal BQ (Mobile Money) :**\n"
+                    "- **DÉBIT `52199`** (Mobile Money Wave / OM) : Montant encaissé\n"
+                    "- **CRÉDIT `411100`** (Clients) : Montant encaissé.\n"
+                    "💡 *Les frais de transfert Wave/OM prélevés vont au débit du `631800`.*"
+                ),
+                "21. Régularisation d'une Caisse créditrice (57100 négative) sur justificatifs du gérant": (
+                    "**Journal OD :**\n"
+                    "- **DÉBIT `57100`** (Caisse) : Montant de l'écart\n"
+                    "- **CRÉDIT `462100`** (Associés, comptes courants — en SARL/SA) ou **`104100`** (Compte de l'exploitant — en Entreprise Individuelle)."
+                ),
+            },
+            "🏗️ D. Immobilisations, Paie & Clôture Annuelle (Opérations 22 à 30)": {
+                "22. Acquisition d'un véhicule utilitaire, ordinateur ou machine (> 500 000 FCFA)": (
+                    "**Journal OD / AC :**\n"
+                    "- **DÉBIT `244100`** (Matériel de transport) ou **`241100`** (Matériel & outillage) : Coût d'acquisition HT\n"
+                    "- **DÉBIT `445100`** (TVA récupérable sur immobilisations — non récupérable sur véhicule de tourisme) : TVA 18 %\n"
+                    "- **CRÉDIT `481200`** (Fournisseurs d'investissements) : Montant TTC."
+                ),
+                "23. Dotation annuelle aux amortissements (Clôture 31/12)": (
+                    "**Journal OD :**\n"
+                    "- **DÉBIT `681300`** (Dotations aux amortissements des immobilisations corporelles) : Annuité\n"
+                    "- **CRÉDIT `284400`** (Amortissement matériel de transport) ou **`284100`** (Matériel & outillage) : Annuité."
+                ),
+                "24. Cession (vente) d'un véhicule ou matériel immobilisé": (
+                    "**Journal OD (3 étapes SYSCOHADA Révisé) :**\n"
+                    "- 1. Dotation complémentaire jusqu'au jour de vente : **DÉBIT `681300`** / **CRÉDIT `284xxx`**\n"
+                    "- 2. Facture de vente : **DÉBIT `485100`** (Créances sur cessions d'immo) / **CRÉDIT `822000`** (Produits des cessions) + **`443100`** (TVA)\n"
+                    "- 3. Sortie du bien : **DÉBIT `812000`** (Valeur comptable des cessions) + **DÉBIT `284xxx`** (Cumul amort.) / **CRÉDIT `24xxxx`** (Valeur brute)."
+                ),
+                "25. Avance ou acompte sur salaire versé à un employé en cours de mois": (
+                    "**Journal CA / BQ :**\n"
+                    "- **DÉBIT `421100`** (Personnel, avances et acomptes) : Montant versé\n"
+                    "- **CRÉDIT `57100`** ou **`521000`** : Montant versé (à déduire du salaire net en fin de mois)."
+                ),
+                "26. Comptabilisation de la Paie mensuelle (OD de Paie Sénégal / UEMOA)": (
+                    "**Journal OD :**\n"
+                    "- **DÉBIT `661100`** (Salaires bruts) + **DÉBIT `664100`** (Charges sociales patronales IPRES/CSS/CFCE)\n"
+                    "- **CRÉDIT `422000`** (Salaires nets à payer)\n"
+                    "- **CRÉDIT `431000`** (Cotisations sociales IPRES + CSS à reverser)\n"
+                    "- **CRÉDIT `447200`** (Impôts retenus sur salaires IR + TRIMF)."
+                ),
+                "27. Cut-Off 31/12 : Facture fournisseur non encore reçue (Marchandise livrée ou service fait)": (
+                    "**Journal OD au 31/12 :**\n"
+                    "- **DÉBIT `601/62x`** : Montant HT\n"
+                    "- **DÉBIT `445500`** (TVA récupérable sur factures non parvenues) : TVA 18 %\n"
+                    "- **CRÉDIT `408100`** (Fournisseurs, factures non parvenues) : Montant TTC."
+                ),
+                "28. Cut-Off 31/12 : Travaux ou prestations achevés mais facture client non encore émise": (
+                    "**Journal OD au 31/12 :**\n"
+                    "- **DÉBIT `418100`** (Clients, factures à établir) : Montant TTC\n"
+                    "- **CRÉDIT `704/706`** (Travaux / Services) : Montant HT\n"
+                    "- **CRÉDIT `443500`** (TVA sur factures à établir) : TVA 18 %."
+                ),
+                "29. Constatation d'une créance client douteuse et dépréciation": (
+                    "**Journal OD :**\n"
+                    "- Reclassement : **DÉBIT `416200`** (Créances douteuses) / **CRÉDIT `411100`** (Clients ordinaires) pour le TTC\n"
+                    "- Dépréciation (sur le HT) : **DÉBIT `659400`** (Charges pour dépréciations sur créances) / **CRÉDIT `491200`** (Dépréciations des créances douteuses)."
+                ),
+                "30. Impôt sur les Sociétés (IS 30 % Sénégal) ou IMF de fin d'exercice": (
+                    "**Journal OD :**\n"
+                    "- **DÉBIT `891100`** (Impôts sur les bénéfices de l'exercice) : Montant IS ou IMF\n"
+                    "- **CRÉDIT `441100`** (État, impôt sur les bénéfices) : Montant dû (après imputation des acomptes provisionnels)."
+                ),
+            }
+        }
+
+        cat_choisie = st.selectbox("1. Choisissez le domaine comptable :", list(encyclopedie_30.keys()), key="sel_cat_30")
+        ops_cat = encyclopedie_30[cat_choisie]
+        op_choisie = st.selectbox("2. Choisissez l'opération précise :", list(ops_cat.keys()), key="sel_op_30")
+        st.info(ops_cat[op_choisie])
 
     with sp5_4:
         st.subheader("🔔 Centre de Veille Continue & Mises à Jour Sous Validation")
