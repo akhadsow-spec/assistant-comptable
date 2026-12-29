@@ -87,9 +87,9 @@ if not st.session_state["authentifie"]:
             pwd_in = st.text_input("Mot de passe :", type="password", placeholder="Votre mot de passe")
             submit_login = st.form_submit_button("🔓 Se connecter à l'espace de travail", type="primary", use_container_width=True)
             if submit_login:
-                valid_user = st.secrets.get("APP_USER", "admin")
-                valid_pwd = st.secrets.get("APP_PASSWORD", "Syscohada2026!")
-                if user_in == valid_user and pwd_in == valid_pwd:
+                valid_user = st.secrets.get("APP_USER", "")
+                valid_pwd = st.secrets.get("APP_PASSWORD", "")
+                if valid_user and valid_pwd and user_in == valid_user and pwd_in == valid_pwd:
                     st.session_state["authentifie"] = True
                     st.rerun()
                 else:
