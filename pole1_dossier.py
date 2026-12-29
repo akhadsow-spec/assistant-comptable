@@ -36,7 +36,6 @@ def construire_etats_financiers_syscohada(jc_df):
     def sum_cred(prefixes):
         return sum(v for k, v in soldes_c.items() if k.startswith(prefixes))
 
-    # --- COMPTE DE RÉSULTAT SYSCOHADA ---
     ventes_march = sum_cred(("701",))
     achats_march = sum_deb(("601", "6031"))
     marge_comm = ventes_march - achats_march
@@ -73,7 +72,6 @@ def construire_etats_financiers_syscohada(jc_df):
     impots_resultat = sum_deb(("89",))
     resultat_net = rao + rhao - impots_resultat
 
-    # --- BILAN ACTIF ---
     immo_incorp_brut = sum_deb(("21",))
     immo_incorp_amort = sum_cred(("281", "291"))
     immo_corp_brut = sum_deb(("22", "23", "24"))
@@ -102,7 +100,6 @@ def construire_etats_financiers_syscohada(jc_df):
 
     total_actif_net = actif_immo_net + actif_circulant_net + tresorerie_actif
 
-    # --- BILAN PASSIF ---
     capital = sum_cred(("101", "102", "103", "104")) - sum_deb(("109",))
     reserves_report = sum_cred(("11", "12")) - sum_deb(("12",))
     subventions_prov_reg = sum_cred(("14", "15"))
@@ -120,7 +117,6 @@ def construire_etats_financiers_syscohada(jc_df):
     tresorerie_passif = sum_cred(("52", "56"))
     total_passif = ressources_stables + passif_circulant + tresorerie_passif
 
-    # --- TABLEAU DES FLUX DE TRÉSORERIE (TFT) ---
     cafg = resultat_net + dotations_amort - reprises_prov
     bfr_total = actif_circulant_net - passif_circulant
     flux_activite = cafg - bfr_total
@@ -128,7 +124,6 @@ def construire_etats_financiers_syscohada(jc_df):
     flux_financement = max(0.0, capital) + emprunts_dettes_fin
     tresorerie_nette = tresorerie_actif - tresorerie_passif
 
-    # --- AUDIT DE CONFORMITÉ COMMISSAIRE AUX COMPTES & DGID ---
     diagnostics_ia = []
     tot_d_brut = float(jc_df["Debit"].sum()) if not jc_df.empty else 0.0
     tot_c_brut = float(jc_df["Credit"].sum()) if not jc_df.empty else 0.0
@@ -485,6 +480,7 @@ def exporter_etats_syscohada_pdf(dos, etats, nettoyer_texte_pdf):
         pdf.ln()
 
     return bytes(pdf.output())
+
 def afficher(ctx):
     dos = ctx["dos"]
     lire_un_fichier = ctx["lire_un_fichier"]
@@ -510,11 +506,10 @@ def afficher(ctx):
 
     sp1_1, sp1_2, sp1_3, sp1_4 = st.tabs([
         "🚀 1.1 Ouverture / Reprise Exercice",
-        "📒 1.2 Journal Central & Balance Générale",
+        "📒 1.2 Journal Central & Classement CAC",
         "✅ 1.3 Checklist Contrôle Mensuel (10 pts)",
         "📑 1.4 États Financiers Officiels SYSCOHADA (Bilan & Résultat)"
     ])
-
     with sp1_1:
         if dos["regime_depart"] == "Démarrage à zéro (Transition Informel -> Formel)":
             st.subheader("🚀 Démarrage à Zéro : Établissement du Bilan d'Ouverture Initial (SYSCOHADA)")
@@ -557,18 +552,20 @@ def afficher(ctx):
                         ("401000", "Dettes fournisseurs reprises à l'ouverture", 0.0, val_fourn, "Ouverture"),
                         ("162000", "Emprunts et dettes financières à l'ouverture", 0.0, val_emprunt, "Ouverture"),
                     ]
+                    lignes_ouv = []
                     for cpt, lib, deb, cred, mt in postes:
                         if deb > 0 or cred > 0:
-                            enregistrer_operation_comptable([{"Date": dt_op, "Journal": "AN", "Piece": "OUV-001", "Compte": cpt, "Libelle": lib, "Debit": deb, "Credit": cred}], mt)
+                            lignes_ouv.append({"Date": dt_op, "Journal": "AN", "Piece": "OUV-001", "Compte": cpt, "Libelle": lib, "Debit": deb, "Credit": cred})
                     if capital_calcule >= 0:
-                        enregistrer_operation_comptable([{"Date": dt_op, "Journal": "AN", "Piece": "OUV-001", "Compte": f"{num_cap}000", "Libelle": "Capital initial d'ouverture (Inventaire)", "Debit": 0.0, "Credit": capital_calcule}], "Ouverture")
+                        lignes_ouv.append({"Date": dt_op, "Journal": "AN", "Piece": "OUV-001", "Compte": f"{num_cap}000", "Libelle": "Capital initial d'ouverture (Inventaire)", "Debit": 0.0, "Credit": capital_calcule})
                     else:
-                        enregistrer_operation_comptable([{"Date": dt_op, "Journal": "AN", "Piece": "OUV-001", "Compte": f"{num_cap}000", "Libelle": "Situation nette initiale débitrice", "Debit": abs(capital_calcule), "Credit": 0.0}], "Ouverture")
+                        lignes_ouv.append({"Date": dt_op, "Journal": "AN", "Piece": "OUV-001", "Compte": f"{num_cap}000", "Libelle": "Situation nette initiale débitrice", "Debit": abs(capital_calcule), "Credit": 0.0})
+                    chrono_ouv = enregistrer_operation_comptable(lignes_ouv, "Ouverture")
                     if val_creances > 0:
                         creer_titre_ouvert("Client (411)", "OUV-CLI-001", "Clients Repris à l'Ouverture", dt_op, 30, val_creances)
                     if val_fourn > 0:
                         creer_titre_ouvert("Fournisseur (401)", "OUV-FRN-001", "Fournisseurs Repris à l'Ouverture", dt_op, 30, val_fourn)
-                    st.success("✅ Bilan d'ouverture (Journal AN) généré et créances/dettes ouvertes enregistrées !")
+                    st.success(f"✅ Bilan d'ouverture (Journal AN) généré sous le Chrono `{chrono_ouv}` !")
         else:
             st.subheader("📥 Reprise de Comptabilité Existante en Cours d'Exercice (Import Balance)")
             f_rep_bal = st.file_uploader("Charger la Balance de reprise (Excel / CSV / PDF)", type=["xlsx", "xls", "csv", "pdf"], key="up_bal_reprise")
@@ -602,11 +599,11 @@ def afficher(ctx):
                                         "Debit": d_v, "Credit": c_v
                                     })
                         if lignes_rep:
-                            enregistrer_operation_comptable(lignes_rep, "Reprise AN")
-                            st.success(f"✅ {len(lignes_rep)} lignes d'à-nouveaux injectées dans le Journal Central !")
+                            chrono_rep = enregistrer_operation_comptable(lignes_rep, "Reprise AN")
+                            st.success(f"✅ {len(lignes_rep)} lignes d'à-nouveaux injectées sous le Chrono `{chrono_rep}` !")
 
     with sp1_2:
-        st.subheader("📒 Journal Général Central & Balance Générale Temps Réel")
+        st.subheader("📒 Journal Général Central, Balance Générale & Bordereau de Classement CAC")
         jc = st.session_state["journal_central"]
         if jc.empty:
             st.warning("Le Journal Central de ce dossier est vide pour l'instant.")
@@ -621,17 +618,66 @@ def afficher(ctx):
             m2.metric("Total Crédit Affiché", fmt_m_fcfa(tot_c_jc), fmt_fcfa(tot_c_jc))
             m3.metric("Contrôle Équilibre (Écart)", fmt_fcfa(tot_d_jc - tot_c_jc))
 
-            t_jc, t_bg = st.tabs(["📜 Journal Général Central", "⚖️ Balance Générale SYSCOHADA"])
+            t_jc, t_bg, t_cac = st.tabs(["📜 Journal Général Central", "⚖️ Balance Générale SYSCOHADA", "🗂️ Bordereau Classement CAC"])
             with t_jc:
                 st.dataframe(jc_view, use_container_width=True)
                 if st.button("🗑️ Vider le Journal Central", key="btn_clear_jc"):
-                    st.session_state["journal_central"] = pd.DataFrame(columns=["Date", "Journal", "Piece", "Compte", "Libelle", "Debit", "Credit", "Mode_Tresorerie"])
+                    st.session_state["journal_central"] = pd.DataFrame(columns=["Chrono_Classement", "Date", "Journal", "Piece", "Compte", "Libelle", "Debit", "Credit", "Mode_Tresorerie"])
                     st.rerun()
             with t_bg:
                 bg = jc.groupby("Compte", as_index=False).agg({"Libelle": "first", "Debit": "sum", "Credit": "sum"})
                 bg["Solde Debiteur"] = (bg["Debit"] - bg["Credit"]).clip(lower=0)
                 bg["Solde Crediteur"] = (bg["Credit"] - bg["Debit"]).clip(lower=0)
                 st.dataframe(bg, use_container_width=True)
+            with t_cac:
+                st.markdown("**🗂️ Index Officiel de Classement des Pièces Comptables (À imprimer en tête des classeurs pour le Commissaire aux Comptes)**")
+                st.caption("Codification : `AN-00` (À-Nouveaux) | `AC-10` (Achats) | `VE-20` (Ventes) | `BQ-30` (Banques) | `CA-40` (Caisse) | `OD-50` (Opérations Diverses)")
+                if "Chrono_Classement" in jc.columns:
+                    bordereau_cac = jc.groupby("Chrono_Classement", as_index=False).agg({
+                        "Date": "first",
+                        "Journal": "first",
+                        "Piece": "first",
+                        "Libelle": "first",
+                        "Debit": "sum",
+                        "Mode_Tresorerie": "first"
+                    }).rename(columns={
+                        "Chrono_Classement": "N° Chrono Classeur",
+                        "Piece": "Réf. Facture / Pièce",
+                        "Debit": "Montant Total (FCFA)",
+                        "Mode_Tresorerie": "Origine / Fichier Archivé"
+                    })
+                    st.dataframe(bordereau_cac, use_container_width=True)
+                    pdf_cac = FPDF()
+                    pdf_cac.add_page()
+                    pdf_cac.set_fill_color(15, 37, 55)
+                    pdf_cac.rect(10, 10, 190, 18, "F")
+                    pdf_cac.set_xy(14, 14)
+                    pdf_cac.set_font("Helvetica", "B", 11)
+                    pdf_cac.set_text_color(255, 255, 255)
+                    pdf_cac.cell(0, 7, nettoyer_texte_pdf(f"BORDEREAU DE CLASSEMENT COMMISSAIRE AUX COMPTES - {dos['raison_sociale']}"), ln=True)
+                    pdf_cac.ln(6)
+                    pdf_cac.set_text_color(20, 20, 20)
+                    pdf_cac.set_font("Helvetica", "B", 8.5)
+                    pdf_cac.cell(28, 6, "Chrono", border=1)
+                    pdf_cac.cell(24, 6, "Date", border=1)
+                    pdf_cac.cell(35, 6, "Ref. Piece", border=1)
+                    pdf_cac.cell(73, 6, "Libelle / Tiers", border=1)
+                    pdf_cac.cell(30, 6, "Montant", border=1, align="R", ln=True)
+                    pdf_cac.set_font("Helvetica", "", 8)
+                    for _, rb_c in bordereau_cac.iterrows():
+                        pdf_cac.cell(28, 5.5, nettoyer_texte_pdf(str(rb_c["N° Chrono Classeur"])), border=1)
+                        pdf_cac.cell(24, 5.5, nettoyer_texte_pdf(str(rb_c["Date"])), border=1)
+                        pdf_cac.cell(35, 5.5, nettoyer_texte_pdf(str(rb_c["Réf. Facture / Pièce"])[:18]), border=1)
+                        pdf_cac.cell(73, 5.5, nettoyer_texte_pdf(str(rb_c["Libelle"])[:40]), border=1)
+                        pdf_cac.cell(30, 5.5, f"{rb_c['Montant Total (FCFA)']:,.0f}".replace(",", " "), border=1, align="R", ln=True)
+                    st.download_button(
+                        "📄 Télécharger l'Index de Classement CAC (PDF à imprimer pour les classeurs)",
+                        data=bytes(pdf_cac.output()),
+                        file_name=f"Bordereau_Classement_CAC_{dos['raison_sociale'].replace(' ', '_')}.pdf",
+                        mime="application/pdf",
+                        type="primary",
+                        key="dl_bordereau_cac"
+                    )
 
     with sp1_3:
         st.subheader("✅ Checklist de Contrôle Mensuel Senior (SYSCOHADA)")
@@ -700,21 +746,21 @@ def afficher(ctx):
                                     piece_od = f"OD-REG-{ref_finale[:15]}"
 
                                     if diag["type"] in ["CAISSE_CREDITRICE", "CLIENT_CREDITEUR"]:
-                                        enregistrer_operation_comptable([
+                                        chrono_reg = enregistrer_operation_comptable([
                                             {"Date": dt_reg_ia, "Journal": "OD", "Piece": piece_od, "Compte": cpt_fix, "Libelle": f"Régul. {cpt_fix} -> {lib_cible} (PJ: {ref_finale})", "Debit": mnt_fix, "Credit": 0.0},
                                             {"Date": dt_reg_ia, "Journal": "OD", "Piece": piece_od, "Compte": cpt_cible, "Libelle": f"{lib_cible} (PJ: {ref_finale})", "Debit": 0.0, "Credit": mnt_fix},
                                         ], f"OD Révision ({ref_finale})")
                                     elif diag["type"] in ["COMPTE_ATTENTE", "FOURNISSEUR_DEBITEUR"]:
-                                        enregistrer_operation_comptable([
+                                        chrono_reg = enregistrer_operation_comptable([
                                             {"Date": dt_reg_ia, "Journal": "OD", "Piece": piece_od, "Compte": cpt_cible, "Libelle": f"{lib_cible} (PJ: {ref_finale})", "Debit": mnt_fix, "Credit": 0.0},
                                             {"Date": dt_reg_ia, "Journal": "OD", "Piece": piece_od, "Compte": cpt_fix, "Libelle": f"Apurement {cpt_fix} (PJ: {ref_finale})", "Debit": 0.0, "Credit": mnt_fix},
                                         ], f"OD Révision ({ref_finale})")
                                     elif diag["type"] == "DESEQUILIBRE_JOURNAL":
                                         if etats["tot_d_brut"] > etats["tot_c_brut"]:
-                                            enregistrer_operation_comptable([{"Date": dt_reg_ia, "Journal": "OD", "Piece": piece_od, "Compte": cpt_cible, "Libelle": f"Équilibrage sur PJ: {ref_finale}", "Debit": 0.0, "Credit": mnt_fix}], "OD Révision")
+                                            chrono_reg = enregistrer_operation_comptable([{"Date": dt_reg_ia, "Journal": "OD", "Piece": piece_od, "Compte": cpt_cible, "Libelle": f"Équilibrage sur PJ: {ref_finale}", "Debit": 0.0, "Credit": mnt_fix}], "OD Révision")
                                         else:
-                                            enregistrer_operation_comptable([{"Date": dt_reg_ia, "Journal": "OD", "Piece": piece_od, "Compte": cpt_cible, "Libelle": f"Équilibrage sur PJ: {ref_finale}", "Debit": mnt_fix, "Credit": 0.0}], "OD Révision")
-                                    st.success(f"✅ Écriture d'OD enregistrée avec pièce justificative `{ref_finale}` !")
+                                            chrono_reg = enregistrer_operation_comptable([{"Date": dt_reg_ia, "Journal": "OD", "Piece": piece_od, "Compte": cpt_cible, "Libelle": f"Équilibrage sur PJ: {ref_finale}", "Debit": mnt_fix, "Credit": 0.0}], "OD Révision")
+                                    st.success(f"✅ Écriture d'OD enregistrée sous Chrono `{chrono_reg}` avec pièce justificative `{ref_finale}` !")
                                     st.rerun()
 
             ek1, ek2, ek3, ek4 = st.columns(4)

@@ -77,6 +77,33 @@ def deduire_compte_intelligent(texte_low, est_vente):
             return "632000"
         return "601000"
 
+def generer_pdf_attestation_precompte(dos, tiers_nom, ninea_tiers, num_piece, dt_piece, mnt_ht, mnt_tva, chrono_classement, nettoyer_texte_pdf):
+    pdf_pr = FPDF()
+    pdf_pr.add_page()
+    pdf_pr.set_fill_color(15, 37, 55)
+    pdf_pr.rect(10, 10, 190, 20, "F")
+    pdf_pr.set_xy(14, 14)
+    pdf_pr.set_font("Helvetica", "B", 11.5)
+    pdf_pr.set_text_color(255, 255, 255)
+    pdf_pr.cell(0, 8, nettoyer_texte_pdf(f"ATTESTATION DE PRECOMPTE DE TVA (CGI SENEGAL) - REF {chrono_classement}"), ln=True)
+    pdf_pr.ln(8)
+    pdf_pr.set_text_color(20, 20, 20)
+    pdf_pr.set_font("Helvetica", "", 10.5)
+    corps_pr = (
+        f"Entreprise retenante (Client) : {dos['raison_sociale']}\n"
+        f"NINEA / NCC Retenant : {dos.get('identifiant_fiscal') or 'En cours'} | Adresse : {dos.get('adresse') or 'Dakar, Senegal'}\n\n"
+        f"Fournisseur assujetti au regime CGU : {tiers_nom}\n"
+        f"NINEA du Fournisseur (Code fiscal 1) : {ninea_tiers}\n\n"
+        f"Reference Facture : {num_piece} du {dt_piece}\n"
+        f"Reference Classement Comptable (Chrono CAC) : {chrono_classement}\n\n"
+        f"Montant Hors Taxes (HT) paye au fournisseur : {fmt_fcfa(mnt_ht)}\n"
+        f"Montant TVA (18 %) precomptee et reversee au Tresor Public (Compte 444100) : {fmt_fcfa(mnt_tva)}\n\n"
+        f"Fait pour servir et valoir ce que de droit conformement au Code General des Impots (CGI) du Senegal.\n"
+        f"Cachet & Signature de la Direction Financiere — Edite le {datetime.now().strftime('%d/%m/%Y')}"
+    )
+    pdf_pr.multi_cell(0, 7, nettoyer_texte_pdf(corps_pr))
+    return bytes(pdf_pr.output())
+
 def analyser_document_comptable_ia(fichier, nom_societe_courante, nettoyer_montant):
     nom = fichier.name
     nom_low = nom.lower()
@@ -172,7 +199,8 @@ def analyser_document_comptable_ia(fichier, nom_societe_courante, nettoyer_monta
     }
 def comptabiliser_lot_pieces(df_lot, enregistrer_operation_comptable, creer_titre_ouvert):
     nb_ok = 0
-    for _, r in df_lot.iterrows():
+    chronos_crees = {}
+    for idx_r, r in df_lot.iterrows():
         ht_v = float(r.get("HT") or 0)
         tva_v = float(r.get("TVA") or 0)
         ttc_v = float(r.get("TTC") or (ht_v + tva_v))
@@ -197,7 +225,7 @@ def comptabiliser_lot_pieces(df_lot, enregistrer_operation_comptable, creer_titr
             else:
                 ec.append({"Date": dt_p, "Journal": "AC", "Piece": num_p, "Compte": "401000", "Libelle": f"Fournisseur {tiers} (TTC)", "Debit": 0.0, "Credit": ttc_v})
                 creer_titre_ouvert("Fournisseur (401)", num_p, tiers, dt_p, 30, ttc_v)
-            enregistrer_operation_comptable(ec, f"Import Auto ({r.get('Fichier', num_p)})")
+            ch = enregistrer_operation_comptable(ec, f"Import Auto ({r.get('Fichier', num_p)})")
         else:
             ec = [
                 {"Date": dt_p, "Journal": "VE", "Piece": num_p, "Compte": "411000", "Libelle": f"Client {tiers} ({num_p})", "Debit": ttc_v, "Credit": 0.0},
@@ -205,10 +233,11 @@ def comptabiliser_lot_pieces(df_lot, enregistrer_operation_comptable, creer_titr
             ]
             if tva_v > 0:
                 ec.append({"Date": dt_p, "Journal": "VE", "Piece": num_p, "Compte": "443100", "Libelle": f"TVA facturée {tiers}", "Debit": 0.0, "Credit": tva_v})
-            enregistrer_operation_comptable(ec, f"Import Auto ({r.get('Fichier', num_p)})")
+            ch = enregistrer_operation_comptable(ec, f"Import Auto ({r.get('Fichier', num_p)})")
             creer_titre_ouvert("Client (411)", num_p, tiers, dt_p, 30, ttc_v)
+        chronos_crees[num_p] = ch
         nb_ok += 1
-    return nb_ok
+    return nb_ok, chronos_crees
 
 def afficher(ctx):
     dos = ctx["dos"]
@@ -223,7 +252,7 @@ def afficher(ctx):
     detecter_identite_document = ctx.get("detecter_identite_document")
 
     if "fichiers_auto_comptabilises" not in st.session_state:
-        st.session_state["fichiers_auto_comptabilises"] = set()
+        st.session_state["fichiers_auto_comptabilises"] = {}
 
     sp2_1, sp2_2, sp2_3, sp2_4 = st.tabs([
         "⚡ 2.1 Import Multi-Pièces & Saisie Guidée",
@@ -233,8 +262,8 @@ def afficher(ctx):
     ])
 
     with sp2_1:
-        st.subheader("⚡ Import Multi-Documents Justificatifs & Saisie Guidée Anti-Erreur SYSCOHADA")
-        st.info("🧠 **Assistant Senior Actif :** L'IA identifie la nature exacte de chaque facture (Matériaux `602`, Marchandises `601`, Travaux `704`, Services `706`), détecte automatiquement le **Précompte TVA (NINEA ...1)** et génère les écritures équilibrées.")
+        st.subheader("⚡ Import Multi-Documents Justificatifs, Chronos CAC & Précompte TVA Automatique")
+        st.info("🧠 **Assistant Senior & Classement CAC :** Chaque document importé reçoit automatiquement un **Chrono de Classement** (`AC-10/001`, `VE-20/001`...) et déclenche instantanément l'**Attestation de Précompte TVA** si le fournisseur a un NINEA finissant par `1`.")
 
         mode_auto_inst = st.checkbox(
             "⚡ Comptabiliser automatiquement et instantanément dès le chargement des fichiers",
@@ -256,33 +285,58 @@ def afficher(ctx):
                 res_doc = analyser_document_comptable_ia(f_item, dos.get("raison_sociale", ""), nettoyer_montant)
                 if res_doc["Texte_Brut"] and callable(detecter_identite_document):
                     detecter_identite_document(res_doc["Texte_Brut"], f_item.name)
-                resultats_lot.append({k: v for k, v in res_doc.items() if k != "Texte_Brut"})
 
                 cle_f = f"{dos['raison_sociale']}_{f_item.name}_{f_item.size}"
                 if cle_f not in st.session_state["fichiers_auto_comptabilises"]:
                     nouveaux_a_compta.append((cle_f, res_doc))
 
-            df_lot_vue = pd.DataFrame(resultats_lot)
+                vue_item = {k: v for k, v in res_doc.items() if k != "Texte_Brut"}
+                vue_item["Chrono_Classement"] = st.session_state["fichiers_auto_comptabilises"].get(cle_f, "En attente")
+                resultats_lot.append(vue_item)
 
             if mode_auto_inst and nouveaux_a_compta:
                 df_nouv = pd.DataFrame([x[1] for x in nouveaux_a_compta])
-                nb_inj = comptabiliser_lot_pieces(df_nouv, enregistrer_operation_comptable, creer_titre_ouvert)
-                for cle_f, _ in nouveaux_a_compta:
-                    st.session_state["fichiers_auto_comptabilises"].add(cle_f)
+                nb_inj, map_chronos = comptabiliser_lot_pieces(df_nouv, enregistrer_operation_comptable, creer_titre_ouvert)
+                for cle_f, r_d in nouveaux_a_compta:
+                    ch_attr = map_chronos.get(r_d["Piece"], "OK")
+                    st.session_state["fichiers_auto_comptabilises"][cle_f] = ch_attr
+                    for v_it in resultats_lot:
+                        if v_it["Fichier"] == r_d["Fichier"]:
+                            v_it["Chrono_Classement"] = ch_attr
                 if nb_inj > 0:
-                    st.success(f"🎉 **{nb_inj} document(s) justificatif(s) analysé(s) et comptabilisé(s) instantanément dans le Journal Général Central !**")
+                    st.success(f"🎉 **{nb_inj} document(s) comptabilisé(s) instantanément avec attribution automatique des Chronos de classement !**")
 
-            st.markdown("**📋 Récapitulatif des documents importés (Modifiable si besoin) :**")
+            df_lot_vue = pd.DataFrame(resultats_lot)
+
+            attestations_generees = [r_a for _, r_a in df_lot_vue.iterrows() if r_a.get("Precompte_TVA")]
+            if attestations_generees:
+                st.warning("📄 **Précompte TVA (NINEA finissant par 1 — Régime CGU) détecté automatiquement ! Voulez-vous télécharger l'Attestation de Précompte TVA ?**")
+                for idx_at, r_at in enumerate(attestations_generees):
+                    pdf_at_bytes = generer_pdf_attestation_precompte(
+                        dos, r_at["Tiers"], r_at["NINEA"], r_at["Piece"], r_at["Date"],
+                        float(r_at["HT"]), float(r_at["TVA"]), str(r_at.get("Chrono_Classement", "AC-10/001")),
+                        nettoyer_texte_pdf
+                    )
+                    st.download_button(
+                        label=f"⬇️ Oui, télécharger l'Attestation de Précompte TVA — {r_at['Tiers']} ({fmt_fcfa(float(r_at['TVA']))})",
+                        data=pdf_at_bytes,
+                        file_name=f"Attestation_Precompte_TVA_{r_at['Tiers'].replace(' ', '_')}_{idx_at+1}.pdf",
+                        mime="application/pdf",
+                        type="primary",
+                        key=f"dl_auto_prec_{idx_at}_{r_at['Piece']}"
+                    )
+
+            st.markdown("**📋 Récapitulatif des documents importés & Chronos attribués (Modifiable si besoin) :**")
             df_lot_edit = st.data_editor(df_lot_vue, num_rows="dynamic", use_container_width=True, key="ed_lot_p2")
 
             if not mode_auto_inst:
                 if st.button("✅ Comptabiliser tout le lot dans le Journal Central", type="primary", key="btn_compta_lot2"):
-                    nb_man = comptabiliser_lot_pieces(df_lot_edit, enregistrer_operation_comptable, creer_titre_ouvert)
+                    nb_man, _ = comptabiliser_lot_pieces(df_lot_edit, enregistrer_operation_comptable, creer_titre_ouvert)
                     st.success(f"✅ {nb_man} pièce(s) comptabilisée(s) dans le Journal Central !")
-
         if not st.session_state["journal_central"].empty:
-            with st.expander("📒 Aperçu en direct des dernières écritures générées dans le Journal Central", expanded=True):
+            with st.expander("📒 Aperçu en direct des dernières écritures & Chronos générés dans le Journal Central", expanded=True):
                 st.dataframe(st.session_state["journal_central"].tail(12), use_container_width=True)
+
         st.divider()
         with st.expander("✍️ Saisie Guidée en Français Clair (Zéro numéro à retenir) & Précompte TVA", expanded=not bool(fichiers_lot)):
             nature_op = st.radio("Type de pièce comptable :", [
@@ -334,29 +388,24 @@ def afficher(ctx):
                     "Compte_Imput": cpt_charge_prod,
                     "HT": mnt_ht, "TVA": mnt_tva, "TTC": mnt_ttc
                 }])
-                comptabiliser_lot_pieces(df_unitaire, enregistrer_operation_comptable, creer_titre_ouvert)
-                st.success(f"✅ Écriture {num_piece} ({lib_compte_choisi}) comptabilisée !")
+                _, ch_u = comptabiliser_lot_pieces(df_unitaire, enregistrer_operation_comptable, creer_titre_ouvert)
+                chrono_u = ch_u.get(num_piece, "OK")
+                st.session_state["dernier_chrono_saisi"] = chrono_u
+                st.success(f"✅ Écriture {num_piece} ({lib_compte_choisi}) comptabilisée sous le Chrono de Classement `{chrono_u}` !")
 
             if est_precompte:
-                pdf_pr = FPDF()
-                pdf_pr.add_page()
-                pdf_pr.set_font("Helvetica", "B", 13)
-                pdf_pr.cell(0, 10, nettoyer_texte_pdf("ATTESTATION DE PRECOMPTE DE TVA (CGI SENEGAL)"), ln=True, align="C")
-                pdf_pr.ln(6)
-                pdf_pr.set_font("Helvetica", "", 10.5)
-                corps_pr = (
-                    f"Entreprise retenante : {dos['raison_sociale']} (NINEA : {dos.get('identifiant_fiscal') or 'En cours'})\n"
-                    f"Fournisseur concerne : {tiers_nom} (NINEA : {ninea_tiers})\n"
-                    f"Facture N.o : {num_piece} du {dt_piece}\n"
-                    f"Montant Hors Taxes (HT) paye au fournisseur : {fmt_fcfa(mnt_ht)}\n"
-                    f"Montant TVA (18%) precomptee et reversee au Tresor Public : {fmt_fcfa(mnt_tva)}\n"
+                ch_prec_man = st.session_state.get("dernier_chrono_saisi", "AC-10/MAN")
+                st.info("📄 **Précompte TVA actif : Voulez-vous télécharger l'Attestation de Précompte TVA ?**")
+                pdf_pr_bytes = generer_pdf_attestation_precompte(
+                    dos, tiers_nom, ninea_tiers, num_piece, dt_piece,
+                    mnt_ht, mnt_tva, ch_prec_man, nettoyer_texte_pdf
                 )
-                pdf_pr.multi_cell(0, 7, nettoyer_texte_pdf(corps_pr))
                 st.download_button(
-                    "📄 Télécharger l'Attestation de Précompte TVA (PDF)",
-                    data=bytes(pdf_pr.output()),
+                    "⬇️ Oui, télécharger l'Attestation de Précompte TVA (PDF)",
+                    data=pdf_pr_bytes,
                     file_name=f"Attestation_Precompte_{tiers_nom.replace(' ', '_')}.pdf",
                     mime="application/pdf",
+                    type="primary",
                     key="dl_prec_pdf2"
                 )
 
@@ -396,10 +445,9 @@ def afficher(ctx):
                         {"Date": date_fact_em, "Journal": "VE", "Piece": num_fact_em, "Compte": "706000", "Libelle": f"Prestations facturées {cl_nom}", "Debit": 0.0, "Credit": total_ht_em},
                         {"Date": date_fact_em, "Journal": "VE", "Piece": num_fact_em, "Compte": "443100", "Libelle": f"TVA collectée {num_fact_em}", "Debit": 0.0, "Credit": total_tva_em},
                     ]
-                    enregistrer_operation_comptable(ec_f, "Journal Ventes")
+                    ch_f = enregistrer_operation_comptable(ec_f, "Journal Ventes")
                     creer_titre_ouvert("Client (411)", num_fact_em, cl_nom, date_fact_em, ech_fact_em, total_ttc_em)
-                    st.success(f"✅ Facture {num_fact_em} comptabilisée et envoyée au recouvrement !")
-
+                    st.success(f"✅ Facture {num_fact_em} comptabilisée sous Chrono `{ch_f}` et envoyée au recouvrement !")
         with b_f2:
             pdf_fa = FPDF()
             pdf_fa.add_page()
@@ -467,11 +515,11 @@ def afficher(ctx):
         if st.button("✅ Comptabiliser la Dotation Annuelle (6813 / 28xx)", type="primary", key="btn_dot2"):
             num_im = cpt_immo.split(" - ")[0]
             cpt_am = f"28{num_im[1:]}"
-            enregistrer_operation_comptable([
+            ch_dot = enregistrer_operation_comptable([
                 {"Date": dt_dot, "Journal": "OD", "Piece": "DOT-AMORT", "Compte": "681300", "Libelle": f"Dotation amortissement {lib_immo}", "Debit": dot_annuelle, "Credit": 0.0},
                 {"Date": dt_dot, "Journal": "OD", "Piece": "DOT-AMORT", "Compte": cpt_am, "Libelle": f"Amortissement {lib_immo}", "Debit": 0.0, "Credit": dot_annuelle},
             ], "OD Amortissements")
-            st.success(f"✅ Dotation de {fmt_fcfa(dot_annuelle)} enregistrée au débit du 681300 !")
+            st.success(f"✅ Dotation de {fmt_fcfa(dot_annuelle)} enregistrée sous Chrono `{ch_dot}` !")
 
     with sp2_4:
         st.subheader("🤝 État de Rapprochement des Comptes Tiers (Modèle DAF & Formules Excel)")
