@@ -170,7 +170,7 @@ def nettoyer_montant(val):
             s = s.replace(",", "")
     elif "," in s:
         parts = s.split(",")
-        if len(parts[-1]) in:
+        if len(parts[-1]) in (1, 2):
             s = "".join(parts[:-1]) + "." + parts[-1]
         else:
             s = s.replace(",", "")
