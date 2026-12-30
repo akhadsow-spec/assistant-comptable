@@ -3,10 +3,10 @@ import pandas as pd
 from datetime import datetime
 from fpdf import FPDF
 import os
+import re
 
 try:
     from google import genai
-    from google.genai import types
     GENAI_DISPO = True
 except ImportError:
     GENAI_DISPO = False
@@ -28,13 +28,13 @@ def nettoyer_texte_pdf(texte):
 
 class OrdonnancePDF(FPDF):
     def header(self):
-        self.set_fill_color(15, 37, 55)  # Bleu Nuit #0F2537
+        self.set_fill_color(15, 37, 55)
         self.rect(0, 0, 210, 32, "F")
         if os.path.exists("logo_aksion_bleu.jpg"):
             self.image("logo_aksion_bleu.jpg", 10, 4, 24)
         self.set_xy(38, 7)
         self.set_font("Helvetica", "B", 15)
-        self.set_text_color(212, 172, 13)  # Or Satiné #D4AC0D
+        self.set_text_color(212, 172, 13)
         self.cell(0, 7, "AKSION FINEX", ln=True)
         self.set_x(38)
         self.set_font("Helvetica", "", 8.5)
@@ -53,16 +53,82 @@ class OrdonnancePDF(FPDF):
         self.cell(0, 10, f"AKSION FINEX - Dakar / Espace OHADA - Page {self.page_no()}/{{nb}}", align="C")
 
 
+def analyser_pieces_prospect(fichiers_bal, fichiers_flux, ctx):
+    res = {
+        "nb_fichiers": 0,
+        "lignes_balance": 0,
+        "lignes_flux": 0,
+        "volume_flux_fcfa": 0.0,
+        "ca_estime": 0.0,
+        "anomalies": [],
+        "resume_audit": ""
+    }
+    lire_plusieurs = ctx.get("lire_plusieurs_fichiers")
+    nettoyer_mnt = ctx.get("nettoyer_montant")
+    if not callable(lire_plusieurs) or not callable(nettoyer_mnt):
+        return res
+
+    if fichiers_bal:
+        res["nb_fichiers"] += len(fichiers_bal)
+        df_b = lire_plusieurs(fichiers_bal)
+        if not df_b.empty:
+            res["lignes_balance"] = len(df_b)
+            cols_num = [c for c in df_b.columns if any(k in str(c).lower() for k in ["debit", "débit", "credit", "crédit", "solde", "montant"])]
+            for _, r in df_b.iterrows():
+                ligne_txt = " ".join([str(v) for v in r.values if pd.notna(v)])
+                if re.search(r'\b471\d*\b', ligne_txt):
+                    res["anomalies"].append("Compte d'attente (471) non apuré détecté dans la balance")
+                if re.search(r'\b571\d*\b', ligne_txt) and "-" in ligne_txt:
+                    res["anomalies"].append("Risque de caisse créditrice (571) détecté dans la balance")
+                if re.search(r'\b70\d+\b', ligne_txt) and cols_num:
+                    vals = [abs(nettoyer_mnt(r[c])) for c in cols_num]
+                    res["ca_estime"] += max(vals) if vals else 0.0
+
+    if fichiers_flux:
+        res["nb_fichiers"] += len(fichiers_flux)
+        df_f = lire_plusieurs(fichiers_flux)
+        if not df_f.empty:
+            res["lignes_flux"] = len(df_f)
+            cols_mnt = [c for c in df_f.columns if any(k in str(c).lower() for k in ["debit", "débit", "credit", "crédit", "montant", "ttc", "somme", "valeur"])]
+            frais_detectes = 0
+            retraits_sans_piece = 0
+            for _, r in df_f.iterrows():
+                txt_l = " ".join([str(v).lower() for v in r.values if pd.notna(v)])
+                if any(m in txt_l for m in ["solde", "total", "report"]):
+                    continue
+                if cols_mnt:
+                    v_max = max([abs(nettoyer_mnt(r[c])) for c in cols_mnt])
+                    res["volume_flux_fcfa"] += v_max
+                if any(m in txt_l for m in ["agio", "frais", "commission", "tob"]):
+                    frais_detectes += 1
+                if any(m in txt_l for m in ["retrait", "espece", "espèce", "divers", "gab"]):
+                    retraits_sans_piece += 1
+            if frais_detectes > 0:
+                res["anomalies"].append(f"{frais_detectes} prélèvement(s) de frais/agios bancaires ou Mobile Money relevés")
+            if retraits_sans_piece > 0:
+                res["anomalies"].append(f"{retraits_sans_piece} retrait(s) espèces ou sorties 'Divers' sans justificatif")
+
+    res["anomalies"] = list(dict.fromkeys(res["anomalies"]))
+    if res["nb_fichiers"] > 0:
+        parties = [f"{res['nb_fichiers']} document(s) réel(s) analysé(s)"]
+        if res["lignes_balance"] > 0:
+            parties.append(f"{res['lignes_balance']} lignes de balance")
+        if res["lignes_flux"] > 0:
+            parties.append(f"{res['lignes_flux']} mouvements relevés/factures ({res['volume_flux_fcfa']:,.0f} F CFA de flux)".replace(",", " "))
+        if res["anomalies"]:
+            parties.append("Alertes : " + " ; ".join(res["anomalies"]))
+        res["resume_audit"] = " | ".join(parties)
+    return res
 def generer_pdf_ordonnance(infos_client, tarification, rapport_ia):
     pdf = OrdonnancePDF()
     pdf.alias_nb_pages()
     pdf.add_page()
     pdf.set_auto_page_break(auto=True, margin=18)
 
-    # Bloc Identification Prospect
+    hauteur_cadre = 35 if infos_client.get("audit_pieces") else 28
     pdf.set_fill_color(244, 246, 249)
     pdf.set_draw_color(15, 37, 55)
-    pdf.rect(10, 38, 190, 28, "FD")
+    pdf.rect(10, 38, 190, hauteur_cadre, "FD")
     pdf.set_xy(14, 41)
     pdf.set_font("Helvetica", "B", 11)
     pdf.set_text_color(15, 37, 55)
@@ -78,10 +144,14 @@ def generer_pdf_ordonnance(infos_client, tarification, rapport_ia):
     pdf.cell(95, 5.5, nettoyer_texte_pdf(f"Regime fiscal : {infos_client['regime']}"), ln=True)
     pdf.set_x(14)
     pdf.cell(0, 5.5, nettoyer_texte_pdf(f"Diagnostic : {infos_client['pieces']} pieces/mois | {infos_client['salaries']} salarie(s) | {infos_client['comptes']} compte(s) Banque/Mobile Money"), ln=True)
+    if infos_client.get("audit_pieces"):
+        pdf.set_x(14)
+        pdf.set_font("Helvetica", "B", 8.5)
+        pdf.set_text_color(153, 27, 27)
+        pdf.cell(0, 5.5, nettoyer_texte_pdf(f"Pieces reelles auditees : {infos_client['audit_pieces'][:115]}"), ln=True)
 
     pdf.ln(7)
 
-    # Bloc Tarification & Forfait Recommandé
     pdf.set_font("Helvetica", "B", 11)
     pdf.set_text_color(15, 37, 55)
     pdf.cell(0, 7, "1. PROPOSITION D'HONORAIRES & ARCHITECTURE DE MISSION", ln=True)
@@ -96,19 +166,16 @@ def generer_pdf_ordonnance(infos_client, tarification, rapport_ia):
     pdf.set_text_color(20, 20, 20)
     pdf.set_font("Helvetica", "", 9.5)
 
-    # Ligne 1 : Mise en route / Formalisation / Rattrapage
     if tarification["frais_demarrage"] > 0:
         pdf.cell(115, 8, nettoyer_texte_pdf(tarification["libelle_demarrage"]), border=1)
         pdf.cell(35, 8, "Forfait unique", border=1, align="C")
         pdf.cell(40, 8, f"{tarification['frais_demarrage']:,.0f} F CFA".replace(",", " "), border=1, align="R", ln=True)
 
-    # Ligne 2 : Abonnement Mensuel
     pdf.set_font("Helvetica", "B", 9.5)
     pdf.cell(115, 8, nettoyer_texte_pdf(f"Abonnement Mensuel : {tarification['pack']} (Outil SYSCOHADA inclus)"), border=1)
     pdf.cell(35, 8, f"{tarification['heures_mois']} h / mois", border=1, align="C")
     pdf.cell(40, 8, f"{tarification['forfait_mensuel']:,.0f} F CFA".replace(",", " "), border=1, align="R", ln=True)
 
-    # Ligne 3 : Total Premier Mois
     total_m1 = tarification["frais_demarrage"] + tarification["forfait_mensuel"]
     pdf.set_fill_color(250, 243, 214)
     pdf.cell(150, 8, "BUDGET TOTAL DE DEMARRAGE (1er Mois + Mise en conformite)", border=1, fill=True)
@@ -116,7 +183,6 @@ def generer_pdf_ordonnance(infos_client, tarification, rapport_ia):
 
     pdf.ln(6)
 
-    # Bloc Ordonnance & Feuille de route IA
     pdf.set_font("Helvetica", "B", 11)
     pdf.set_text_color(15, 37, 55)
     pdf.cell(0, 7, "2. ORDONNANCE FINANCIERE, RISQUES & FEUILLE DE ROUTE", ln=True)
@@ -153,25 +219,29 @@ def generer_pdf_ordonnance(infos_client, tarification, rapport_ia):
     return bytes(pdf.output())
 
 
-def calculer_tarification_aksion(statut, pieces, salaries, comptes, retards, besoin_creation, besoin_bp):
-    # Score de complexité (sur 100)
+def calculer_tarification_aksion(statut, pieces, salaries, comptes, retards, besoin_creation, besoin_bp, scan_pieces=None):
+    scan_pieces = scan_pieces or {}
+    pieces_reelles = max(pieces, int(scan_pieces.get("lignes_flux", 0)))
+    nb_anom = len(scan_pieces.get("anomalies", []))
+    vol_flux = float(scan_pieces.get("volume_flux_fcfa", 0.0)) + float(scan_pieces.get("ca_estime", 0.0))
+
     score = 10
-    score += min(35, int(pieces * 0.25))
+    score += min(35, int(pieces_reelles * 0.25))
     score += min(20, salaries * 3)
     score += min(15, comptes * 4)
     score += 15 if retards != "Aucun retard (à jour)" else 0
     score += 5 if "Informel" in statut else 0
+    score += min(15, nb_anom * 5)
     score = min(100, score)
 
-    # Estimation temps consultant mensuel
-    heures_mois = round(2.5 + (pieces * 0.035) + (salaries * 0.35) + (comptes * 0.6), 1)
+    heures_mois = round(2.5 + (pieces_reelles * 0.035) + (salaries * 0.35) + (comptes * 0.6) + (nb_anom * 0.5), 1)
 
-    # Base tarifaire alignée sur la grille AKSION FINEX (Essentiel 50k / Croissance 100k / Pilotage DAF 200k)
-    prix_calcule = 40000 + (pieces * 320) + (salaries * 4500) + (comptes * 6000)
-    if retards != "Aucun retard (à jour)":
+    prix_calcule = 40000 + (pieces_reelles * 320) + (salaries * 4500) + (comptes * 6000)
+    if retards != "Aucun retard (à jour)" or nb_anom > 0:
         prix_calcule += 15000
+    if vol_flux >= 25_000_000:
+        prix_calcule += 25000
 
-    # Arrondi au palier de 5 000 F CFA supérieur (anti-perte)
     forfait_mensuel = int(((prix_calcule + 4999) // 5000) * 5000)
     forfait_mensuel = max(50000, forfait_mensuel)
 
@@ -182,17 +252,16 @@ def calculer_tarification_aksion(statut, pieces, salaries, comptes, retards, bes
     else:
         pack = "PACK PILOTAGE DAF (Multi-flux / Trésorerie & Audit)"
 
-    # Frais de démarrage / formalisation / rattrapage
     frais_demarrage = 0
     etapes_demarrage = []
 
     if besoin_creation or "Informel" in statut:
         frais_demarrage += 75000
         etapes_demarrage.append("Formalisation RCCM / NINEA / Bilan d'ouverture")
-    if retards == "Retards fiscaux / sociaux (< 1 an)":
+    if retards == "Retards fiscaux / sociaux (< 1 an)" or (nb_anom >= 1 and retards == "Aucun retard (à jour)"):
         frais_demarrage += 75000
-        etapes_demarrage.append("Rattrapage comptable & régularisation fiscale")
-    elif retards == "Comptabilité bloquée / Contrôle en cours (> 1 an)":
+        etapes_demarrage.append("Rattrapage comptable & assainissement des anomalies")
+    elif retards == "Comptabilité bloquée / Contrôle en cours (> 1 an)" or nb_anom >= 3:
         frais_demarrage += 150000
         etapes_demarrage.append("Audit de reprise & assainissement complet")
     if besoin_bp:
@@ -209,20 +278,21 @@ def calculer_tarification_aksion(statut, pieces, salaries, comptes, retards, bes
         "forfait_mensuel": forfait_mensuel,
         "pack": pack,
         "frais_demarrage": frais_demarrage,
-        "libelle_demarrage": libelle_demarrage
+        "libelle_demarrage": libelle_demarrage,
+        "pieces_retenues": pieces_reelles
     }
-
 
 def generer_diagnostic_secours(infos, tarif):
     est_sn = "SN" in infos["pays"] or "Sénégal" in infos["pays"]
     admin_fisc = "DGID (e-Tax)" if est_sn else "DGI (e-Impôts)"
     admin_soc = "IPRES / CSS / CFCE" if est_sn else "CNPS / FDFP"
     eco_annuelle = max(3600000, (350000 * 12)) - (tarif["forfait_mensuel"] * 12)
+    bloc_audit = f"\n- **Preuves relevées sur vos pièces importées :** {infos['audit_pieces']}" if infos.get("audit_pieces") else ""
 
     return f"""### 1. DIAGNOSTIC CLINIQUE DES RISQUES (FISCAUX, SOCIAUX & TRÉSORERIE)
 - **Vulnérabilité fiscale ({admin_fisc}) :** Avec un statut « {infos['statut']} » et une situation « {infos['retards']} », l'entreprise s'expose à une taxation d'office et à des pénalités de retard (jusqu'à 100 % des droits éludés). Les flux Wave, Orange Money et bancaires ({infos['comptes']} compte(s)) sont aujourd'hui traçables.
 - **Risque social ({admin_soc}) :** Pour un effectif de {infos['salaries']} salarié(s), l'absence de bulletins conformes ou de télédéclarations DSN/CNPS entraîne des redressements rétroactifs et des blocages en cas d'inspection du travail.
-- **Hémorragie de trésorerie :** Sans suivi comptable mensuel de vos {infos['pieces']} pièces/mois, il est impossible de distinguer le chiffre d'affaires encaissé du bénéfice réel, favorisant les fuites de caisse et les agios bancaires.
+- **Hémorragie de trésorerie :** Sans suivi comptable mensuel de vos {tarif['pieces_retenues']} pièces/mois, il est impossible de distinguer le chiffre d'affaires encaissé du bénéfice réel, favorisant les fuites de caisse et les agios bancaires.{bloc_audit}
 
 ### 2. ARGUMENTAIRE : POURQUOI STRUCTURER AVEC AKSION FINEX ?
 - **Économie massive :** Un comptable interne à temps plein coûte entre 350 000 et 600 000 F CFA/mois (hors charges sociales). Avec le **{tarif['pack']}** à **{tarif['forfait_mensuel']:,} F CFA/mois**, vous économisez environ **{eco_annuelle:,} F CFA/an** tout en bénéficiant d'une supervision d'audit senior.
@@ -232,27 +302,39 @@ def generer_diagnostic_secours(infos, tarif):
 - **Étape 1 (Semaine 1) — {tarif['libelle_demarrage']} :** Constitution ou mise à jour des dossiers juridiques et fiscaux, création des journaux SYSCOHADA et paramétrage de votre espace dédié.
 - **Étape 2 (Semaines 2 à 4) — Reprise & Collecte :** Ouverture du bilan initial, mise en place de la collecte digitale (factures, Wave, Orange Money, relevés bancaires).
 - **Étape 3 (Chaque mois) — Pilotage Continu :** Saisie automatisée, rapprochements bancaires, déclarations fiscales ({admin_fisc}) et sociales ({admin_soc}), et remise de votre tableau de bord dirigeant.""".replace(",", " ")
+
+
 def generer_diagnostic_ia(infos, tarif):
     cle_api = st.secrets.get("GEMINI_API_KEY", "")
     if not GENAI_DISPO or not cle_api:
         return generer_diagnostic_secours(infos, tarif), False
     try:
         client = genai.Client(api_key=cle_api)
+        preuve_doc = f" Données réelles extraites des pièces du client : {infos['audit_pieces']}." if infos.get("audit_pieces") else ""
         demande = (
             f"Tu es l'associé fondateur d'AKSION FINEX (Dakar, espace OHADA). "
             f"Rédige en français clair une Ordonnance Financière structurée en 3 parties (1. Diagnostic des risques fiscaux/sociaux/trésorerie, "
             f"2. Argumentaire convaincant pour structurer et choisir AKSION FINEX, 3. Feuille de route création -> tenue comptable) pour : "
             f"{infos['nom']} ({infos['secteur']}, {infos['pays']}), statut {infos['statut']}, régime {infos['regime']}, "
-            f"{infos['pieces']} pièces/mois, {infos['salaries']} salarié(s), {infos['comptes']} compte(s), situation : {infos['retards']}. "
+            f"{tarif['pieces_retenues']} pièces/mois, {infos['salaries']} salarié(s), {infos['comptes']} compte(s), situation : {infos['retards']}.{preuve_doc} "
             f"Forfait recommandé : {tarif['pack']} à {tarif['forfait_mensuel']} F CFA/mois + démarrage {tarif['frais_demarrage']} F CFA."
         )
         rep = client.models.generate_content(model="gemini-2.5-flash", contents=demande)
         return (rep.text.strip() if rep and rep.text else generer_diagnostic_secours(infos, tarif)), True
     except Exception:
         return generer_diagnostic_secours(infos, tarif), False
+
+
 def afficher(ctx):
     st.subheader("🩺 Consultation Client & Diagnostic Financier Intelligent (AKSION FINEX)")
-    st.caption("Évaluez la situation fiscale, sociale et comptable du prospect pour générer son Ordonnance Financière et son devis anti-perte.")
+    st.caption("Renseignez le profil du prospect et importez ses pièces réelles (Balance, Relevés Banque/Wave/OM, Factures) pour calibrer automatiquement les honoraires au volume réel.")
+
+    st.markdown("**📎 Pièces réelles du prospect pour tarification exacte (Optionnel mais recommandé) :**")
+    up_c1, up_c2 = st.columns(2)
+    with up_c1:
+        f_bal_p6 = st.file_uploader("1️⃣ Entreprise formelle : Balance / Grand Livre (Excel, CSV, PDF)", type=["xlsx", "xls", "csv", "pdf"], accept_multiple_files=True, key="p6_up_bal")
+    with up_c2:
+        f_flx_p6 = st.file_uploader("2️⃣ Informel / PME : Relevés Banque, Wave, OM ou Factures (PDF, Excel, CSV, JPG/PNG)", type=["pdf", "xlsx", "xls", "csv", "jpg", "jpeg", "png", "txt"], accept_multiple_files=True, key="p6_up_flx")
 
     with st.form("form_consult_p6"):
         c1, c2 = st.columns(2)
@@ -281,42 +363,47 @@ def afficher(ctx):
             besoin_bp = st.checkbox("Inclure un Business Plan / Dossier bancaire")
 
         objectif = st.text_input("Objectif prioritaire du dirigeant :", value="Sortir de l'informel, éviter les redressements et structurer la trésorerie")
-        btn_diag = st.form_submit_button("🩺 Lancer le Diagnostic & Calculer les Honoraires", type="primary", use_container_width=True)
+        btn_diag = st.form_submit_button("🩺 Analyser les Pièces & Calculer les Honoraires Exacts", type="primary", use_container_width=True)
 
     if btn_diag:
         if not nom_ent.strip():
             st.warning("Veuillez renseigner le nom de l'entreprise ou du projet.")
         else:
-            infos = {
-                "nom": nom_ent.strip(),
-                "dirigeant": dirigeant.strip() or "Non précisé",
-                "telephone": tel.strip() or "Non précisé",
-                "pays": pays,
-                "secteur": secteur,
-                "statut": statut,
-                "regime": regime,
-                "pieces": int(pieces),
-                "salaries": int(salaries),
-                "comptes": int(comptes),
-                "retards": retards,
-                "objectif": objectif.strip()
-            }
-            tarif = calculer_tarification_aksion(statut, pieces, salaries, comptes, retards, besoin_creation, besoin_bp)
-            with st.spinner("Rédaction de l'Ordonnance Financière AKSION FINEX en cours..."):
+            with st.spinner("Analyse des pièces réelles et rédaction de l'Ordonnance Financière..."):
+                scan_p = analyser_pieces_prospect(f_bal_p6, f_flx_p6, ctx)
+                infos = {
+                    "nom": nom_ent.strip(),
+                    "dirigeant": dirigeant.strip() or "Non précisé",
+                    "telephone": tel.strip() or "Non précisé",
+                    "pays": pays,
+                    "secteur": secteur,
+                    "statut": statut,
+                    "regime": regime,
+                    "pieces": int(pieces),
+                    "salaries": int(salaries),
+                    "comptes": int(comptes),
+                    "retards": retards,
+                    "objectif": objectif.strip(),
+                    "audit_pieces": scan_p["resume_audit"]
+                }
+                tarif = calculer_tarification_aksion(statut, pieces, salaries, comptes, retards, besoin_creation, besoin_bp, scan_p)
                 rapport_ia, mode_gemini = generer_diagnostic_ia(infos, tarif)
             st.session_state["consult_p6_res"] = {
                 "infos": infos,
                 "tarif": tarif,
+                "scan": scan_p,
                 "rapport": rapport_ia,
                 "gemini": mode_gemini
             }
 
     if "consult_p6_res" in st.session_state:
         res = st.session_state["consult_p6_res"]
-        inf, trf, rap = res["infos"], res["tarif"], res["rapport"]
+        inf, trf, rap, scn = res["infos"], res["tarif"], res["rapport"], res.get("scan", {})
         st.divider()
+        if inf.get("audit_pieces"):
+            st.info(f"🔎 **Audit automatique des documents du prospect :** {inf['audit_pieces']}")
         m1, m2, m3, m4 = st.columns(4)
-        m1.metric("Score Complexité", f"{trf['score']} / 100")
+        m1.metric("Score Complexité", f"{trf['score']} / 100", f"{trf['pieces_retenues']} pièces retenues")
         m2.metric("Temps Consultant", f"{trf['heures_mois']} h / mois")
         m3.metric("Mise en Route (Unique)", f"{trf['frais_demarrage']:,.0f} F".replace(",", " "))
         m4.metric("Forfait Mensuel HT", f"{trf['forfait_mensuel']:,.0f} F".replace(",", " "), trf["pack"])
@@ -349,10 +436,20 @@ def afficher(ctx):
                     "regime_depart": "Démarrage à zéro (Transition Informel -> Formel)" if "Informel" in inf["statut"] else "Reprise de comptabilité en cours d'exercice",
                     "exercice": "2026",
                     "honoraires_mensuels": trf["forfait_mensuel"],
+                    "frais_demarrage": trf["frais_demarrage"],
                     "data": ctx["init_etat_dossier_vide"]()
                 }
                 st.session_state["dossier_actif_cle"] = cle_nv
                 ctx["charger_dossier_dans_session"](cle_nv)
-                st.success(f"🎉 Dossier '{cle_nv}' créé et activé !")
+                dt_jour = datetime.now().strftime("%d/%m/%Y")
+                tot_hon_m1 = float(trf["frais_demarrage"] + trf["forfait_mensuel"])
+                if "enregistrer_operation_comptable" in ctx and "creer_titre_ouvert" in ctx:
+                    ctx["enregistrer_operation_comptable"]([
+                        {"Date": dt_jour, "Journal": "AC", "Piece": "HON-AKSION-01", "Compte": "632400", "Libelle": f"Honoraires AKSION FINEX ({trf['pack']} + Démarrage)", "Debit": tot_hon_m1, "Credit": 0.0},
+                        {"Date": dt_jour, "Journal": "AC", "Piece": "HON-AKSION-01", "Compte": "401000", "Libelle": "Fournisseur Cabinet AKSION FINEX", "Debit": 0.0, "Credit": tot_hon_m1}
+                    ], "Engagement Honoraires AKSION FINEX")
+                    ctx["creer_titre_ouvert"]("Fournisseur (401)", "HON-AKSION-01", "Cabinet AKSION FINEX", dt_jour, 15, tot_hon_m1)
+                ctx["sauvegarder_session_dans_dossier"](cle_nv)
+                st.success(f"🎉 Dossier '{cle_nv}' créé, activé et honoraires de {tot_hon_m1:,.0f} F CFA enregistrés !".replace(",", " "))
                 st.rerun()
 
