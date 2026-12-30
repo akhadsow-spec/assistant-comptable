@@ -221,20 +221,23 @@ def generer_pdf_ordonnance(infos_client, tarification, rapport_ia):
     pdf.set_text_color(30, 30, 30)
     for ligne in rapport_ia.split("\n"):
         ligne_clean = nettoyer_texte_pdf(ligne.strip())
-        if not ligne_clean:
+        if not ligne_clean or set(ligne_clean) <= {"-", "_", "=", "*", "#"}:
             pdf.ln(3)
             continue
+        ligne_clean = re.sub(r'(\S{65})(?=\S)', r'\1 ', ligne_clean)
+        pdf.set_x(10)
         if ligne_clean.startswith("###") or ligne_clean.startswith("##") or ligne_clean.startswith("**"):
             titre = ligne_clean.replace("#", "").replace("*", "").strip()
             pdf.ln(2)
+            pdf.set_x(10)
             pdf.set_font("Helvetica", "B", 10)
             pdf.set_text_color(15, 37, 55)
-            pdf.multi_cell(0, 5.5, titre)
+            pdf.multi_cell(190, 5.5, titre)
             pdf.set_font("Helvetica", "", 9.5)
             pdf.set_text_color(30, 30, 30)
         else:
             texte_normal = ligne_clean.replace("**", "")
-            pdf.multi_cell(0, 5, texte_normal)
+            pdf.multi_cell(190, 5, texte_normal)
 
     pdf.ln(8)
     pdf.set_font("Helvetica", "B", 9.5)
