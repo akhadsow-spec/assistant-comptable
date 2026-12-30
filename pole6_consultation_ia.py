@@ -155,32 +155,40 @@ def generer_pdf_ordonnance(infos_client, tarification, rapport_ia):
     pdf.add_page()
     pdf.set_auto_page_break(auto=True, margin=18)
 
-    hauteur_cadre = 35 if infos_client.get("audit_pieces") else 28
+    audit_txt = nettoyer_texte_pdf(infos_client.get("audit_pieces", ""))
+    lignes_audit = (len(audit_txt) // 95) + 1 if audit_txt else 0
+    hauteur_cadre = 29 + (lignes_audit * 5)
+
     pdf.set_fill_color(244, 246, 249)
     pdf.set_draw_color(15, 37, 55)
     pdf.rect(10, 38, 190, hauteur_cadre, "FD")
     pdf.set_xy(14, 41)
-    pdf.set_font("Helvetica", "B", 11)
+    pdf.set_font("Helvetica", "B", 10.5)
     pdf.set_text_color(15, 37, 55)
-    pdf.cell(0, 6, nettoyer_texte_pdf(f"DOSSIER PROSPECT : {infos_client['nom'].upper()}"), ln=True)
+    pdf.cell(182, 6, nettoyer_texte_pdf(f"DOSSIER PROSPECT : {infos_client['nom'].upper()}")[:88], ln=True)
 
-    pdf.set_font("Helvetica", "", 9.5)
+    pays_court = infos_client["pays"].split("(")[0].strip()
+    secteur_court = infos_client["secteur"].split("/")[0].strip()
+    statut_court = infos_client["statut"].split("(")[0].strip()
+    regime_court = infos_client["regime"].split("(")[0].strip()
+
+    pdf.set_font("Helvetica", "", 9)
     pdf.set_text_color(30, 30, 30)
     pdf.set_x(14)
-    pdf.cell(95, 5.5, nettoyer_texte_pdf(f"Dirigeant : {infos_client['dirigeant']} ({infos_client['telephone']})"))
-    pdf.cell(95, 5.5, nettoyer_texte_pdf(f"Pays / Zone : {infos_client['pays']} | Secteur : {infos_client['secteur']}"), ln=True)
+    pdf.cell(90, 5.5, nettoyer_texte_pdf(f"Dirigeant : {infos_client['dirigeant']} ({infos_client['telephone']})")[:48])
+    pdf.cell(92, 5.5, nettoyer_texte_pdf(f"Zone : {pays_court} | Secteur : {secteur_court}")[:48], ln=True)
     pdf.set_x(14)
-    pdf.cell(95, 5.5, nettoyer_texte_pdf(f"Statut actuel : {infos_client['statut']}"))
-    pdf.cell(95, 5.5, nettoyer_texte_pdf(f"Regime fiscal : {infos_client['regime']}"), ln=True)
+    pdf.cell(90, 5.5, nettoyer_texte_pdf(f"Statut : {statut_court}")[:48])
+    pdf.cell(92, 5.5, nettoyer_texte_pdf(f"Regime : {regime_court}")[:48], ln=True)
     pdf.set_x(14)
-    pdf.cell(0, 5.5, nettoyer_texte_pdf(f"Diagnostic : {infos_client['pieces']} pieces/mois | {infos_client['salaries']} salarie(s) | {infos_client['comptes']} compte(s) Banque/Mobile Money"), ln=True)
-    if infos_client.get("audit_pieces"):
+    pdf.cell(182, 5.5, nettoyer_texte_pdf(f"Volume : {infos_client['pieces']} pieces/mois | {infos_client['salaries']} salarie(s) | {infos_client['comptes']} compte(s) Banque/Mobile Money"), ln=True)
+    if audit_txt:
         pdf.set_x(14)
         pdf.set_font("Helvetica", "B", 8.5)
         pdf.set_text_color(153, 27, 27)
-        pdf.cell(0, 5.5, nettoyer_texte_pdf(f"Pieces reelles auditees : {infos_client['audit_pieces'][:115]}"), ln=True)
+        pdf.multi_cell(182, 4.8, f"Pieces reelles auditees : {audit_txt}")
 
-    pdf.ln(7)
+    pdf.set_y(38 + hauteur_cadre + 5)
 
     pdf.set_font("Helvetica", "B", 11)
     pdf.set_text_color(15, 37, 55)
@@ -189,27 +197,29 @@ def generer_pdf_ordonnance(infos_client, tarification, rapport_ia):
     pdf.set_fill_color(15, 37, 55)
     pdf.set_text_color(255, 255, 255)
     pdf.set_font("Helvetica", "B", 9.5)
-    pdf.cell(115, 8, "Prestation / Niveau d'Accompagnement", border=1, fill=True)
-    pdf.cell(35, 8, "Charge Estimee", border=1, align="C", fill=True)
-    pdf.cell(40, 8, "Honoraires HT", border=1, align="R", fill=True, ln=True)
+    pdf.cell(120, 8, "Prestation / Niveau d'Accompagnement", border=1, fill=True)
+    pdf.cell(32, 8, "Charge Estimee", border=1, align="C", fill=True)
+    pdf.cell(38, 8, "Honoraires HT", border=1, align="R", fill=True, ln=True)
 
     pdf.set_text_color(20, 20, 20)
-    pdf.set_font("Helvetica", "", 9.5)
+    pdf.set_font("Helvetica", "", 9)
 
     if tarification["frais_demarrage"] > 0:
-        pdf.cell(115, 8, nettoyer_texte_pdf(tarification["libelle_demarrage"]), border=1)
-        pdf.cell(35, 8, "Forfait unique", border=1, align="C")
-        pdf.cell(40, 8, f"{tarification['frais_demarrage']:,.0f} F CFA".replace(",", " "), border=1, align="R", ln=True)
+        lib_dem = nettoyer_texte_pdf(tarification["libelle_demarrage"])[:66]
+        pdf.cell(120, 8, lib_dem, border=1)
+        pdf.cell(32, 8, "Forfait unique", border=1, align="C")
+        pdf.cell(38, 8, f"{tarification['frais_demarrage']:,.0f} F CFA".replace(",", " "), border=1, align="R", ln=True)
 
-    pdf.set_font("Helvetica", "B", 9.5)
-    pdf.cell(115, 8, nettoyer_texte_pdf(f"Abonnement Mensuel : {tarification['pack']} (Outil SYSCOHADA inclus)"), border=1)
-    pdf.cell(35, 8, f"{tarification['heures_mois']} h / mois", border=1, align="C")
-    pdf.cell(40, 8, f"{tarification['forfait_mensuel']:,.0f} F CFA".replace(",", " "), border=1, align="R", ln=True)
+    pack_court = tarification["pack"].split("(")[0].strip()
+    pdf.set_font("Helvetica", "B", 9)
+    pdf.cell(120, 8, nettoyer_texte_pdf(f"Abonnement : {pack_court} (Outil SYSCOHADA inclus)"), border=1)
+    pdf.cell(32, 8, f"{tarification['heures_mois']} h / mois", border=1, align="C")
+    pdf.cell(38, 8, f"{tarification['forfait_mensuel']:,.0f} F CFA".replace(",", " "), border=1, align="R", ln=True)
 
     total_m1 = tarification["frais_demarrage"] + tarification["forfait_mensuel"]
     pdf.set_fill_color(250, 243, 214)
-    pdf.cell(150, 8, "BUDGET TOTAL DE DEMARRAGE (1er Mois + Mise en conformite)", border=1, fill=True)
-    pdf.cell(40, 8, f"{total_m1:,.0f} F CFA".replace(",", " "), border=1, align="R", fill=True, ln=True)
+    pdf.cell(152, 8, "BUDGET TOTAL DE DEMARRAGE (1er Mois + Mise en conformite)", border=1, fill=True)
+    pdf.cell(38, 8, f"{total_m1:,.0f} F CFA".replace(",", " "), border=1, align="R", fill=True, ln=True)
 
     pdf.ln(6)
 
@@ -420,7 +430,6 @@ def afficher(ctx):
 
         objectif = st.text_input("Objectif prioritaire du dirigeant :", value="Sortir de l'informel, éviter les redressements et structurer la trésorerie", key="p6_obj")
         btn_diag = st.form_submit_button("🩺 Valider & Générer l'Ordonnance Financière + Devis", type="primary", use_container_width=True)
-
     if btn_diag:
         if not nom_ent.strip():
             st.warning("Veuillez renseigner le nom de l'entreprise ou du projet.")
