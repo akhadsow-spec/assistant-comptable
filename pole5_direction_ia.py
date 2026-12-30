@@ -4,16 +4,13 @@ from fpdf import FPDF
 from datetime import datetime
 import re
 
-
 def fmt_fcfa(val):
     return f"{val:,.0f} FCFA".replace(",", " ")
-
 
 def fmt_m_fcfa(val):
     if abs(val) >= 1_000_000:
         return f"{val / 1_000_000:,.2f} M FCFA".replace(",", " ").replace(".", ",")
     return fmt_fcfa(val)
-
 
 def analyser_balance_importee(df, col_cpt, col_deb, col_cred, nettoyer_montant):
     masses = {
@@ -142,7 +139,6 @@ def analyser_balance_importee(df, col_cpt, col_deb, col_cred, nettoyer_montant):
 
     return masses, anomalies_tenue, risques_fraude_bal
 
-
 def analyser_releves_forensique(df_rel, col_date, col_lib, col_deb, col_cred, nettoyer_montant):
     encaissements = 0.0
     decaissements = 0.0
@@ -245,7 +241,6 @@ def analyser_releves_forensique(df_rel, col_date, col_lib, col_deb, col_cred, ne
         "fractionnements": fractionnements
     }
 
-
 def executer_audit_croise_fraude(masses, res_rel):
     alertes_fraude = []
     montant_a_risque = 0.0
@@ -310,8 +305,6 @@ def executer_audit_croise_fraude(masses, res_rel):
             })
 
     return alertes_fraude, montant_a_risque
-
-
 def generer_pdf_comite(
     nom_cabinet, beneficiaire, objet_mission, ninea_benef, rccm_benef, adresse_benef,
     mode_libelle, score_audit, kpis_dict, tableau_sig, anomalies_liste, alertes_fraude_liste,
@@ -323,6 +316,10 @@ def generer_pdf_comite(
 
     pdf.set_fill_color(15, 37, 55)
     pdf.rect(10, 10, 190, 24, "F")
+    try:
+        pdf.image("logo_aksion_bleu.jpg", x=174, y=11.5, w=21)
+    except Exception:
+        pass
     pdf.set_xy(14, 13)
     pdf.set_font("Helvetica", "B", 13)
     pdf.set_text_color(255, 255, 255)
@@ -436,8 +433,6 @@ def generer_pdf_comite(
     pdf.cell(0, 5, nettoyer_texte_pdf(f"Document émis par {nom_cabinet} — Confidentiel Comité de Direction."), align="R")
 
     return bytes(pdf.output())
-
-
 def afficher(ctx):
     dos = ctx["dos"]
     lire_un_fichier = ctx["lire_un_fichier"]
@@ -472,7 +467,7 @@ def afficher(ctx):
                 rccm_benef = st.text_input("RCCM / RC :", value=rccm_defaut, key="ana_rccm")
             with id3:
                 adresse_benef = st.text_input("Adresse / Ville :", value=adr_defaut, key="ana_adr")
-                nom_cabinet = st.text_input("Cabinet / Analyste signataire (PDF) :", value="KHARIT CONSEIL & AUDIT — Direction Financière", key="ana_cabinet")
+                nom_cabinet = st.text_input("Cabinet / Analyste signataire (PDF) :", value="AKSION FINEX — Audit • Finance • Conseil", key="ana_cabinet")
 
         st.divider()
 
@@ -698,7 +693,6 @@ def afficher(ctx):
                 prev_tab.append([f"Année N+{idx_y}", fmt_fcfa(ca_c), fmt_fcfa(ebe_c), fmt_fcfa(rn_c)])
 
             st.line_chart(pd.DataFrame({"Période": annees, "CA Prévisionnel": prev_ca, "EBE Prévisionnel": prev_ebe, "Résultat Net": prev_res}).set_index("Période"))
-
             diag_salaires = (
                 f"Les charges de personnel ({fmt_fcfa(masses['charges_pers'])}) absorbent {poids_sal_va:.1f}% de la Valeur Ajoutée, ce qui dépasse le seuil prudentiel de 65% et comprime fortement la rentabilité opérationnelle."
                 if poids_sal_va > 65
@@ -823,7 +817,6 @@ def afficher(ctx):
 
             if res_rel["fractionnements"]:
                 st.warning("⚠️ **Signaux de fractionnement / sorties groupées détectés :** " + " | ".join(res_rel["fractionnements"]))
-
             discours_informel = [
                 (
                     "1. Le Constat Brut : Vous Encaissez Beaucoup, Mais Votre Argent S'Évapore",
@@ -908,7 +901,6 @@ def afficher(ctx):
                     type="primary",
                     key="dl_pdf_inf_m3"
                 )
-
     with sp5_2:
         st.subheader(f"📞 Suivi des Impayés Clients, Dettes Fournisseurs & Relances — {dos['secteur']}")
         t_ouv = st.session_state["titres_ouverts"]

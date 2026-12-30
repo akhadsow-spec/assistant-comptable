@@ -18,7 +18,7 @@ import pole4_rh_fiscal
 import pole5_direction_ia
 
 st.set_page_config(
-    page_title="Cabinet & ERP Financier SYSCOHADA",
+    page_title="AKSION FINEX — Audit, Finance & Conseil SYSCOHADA",
     page_icon="⚖️",
     layout="wide",
     initial_sidebar_state="expanded"
@@ -73,14 +73,18 @@ if "authentifie" not in st.session_state:
     st.session_state["authentifie"] = False
 
 if not st.session_state["authentifie"]:
-    st.markdown("""
-    <div class="main-header">
-        <h1>🔐 ACCÈS SÉCURISÉ — SUITE COMPTABLE & FINANCIÈRE SYSCOHADA</h1>
-        <p>Espace Privé Réservé au Direction Financière, Commissariat aux Comptes & Conseil</p>
-    </div>
-    """, unsafe_allow_html=True)
     c_auth1, c_auth2, c_auth3 = st.columns([1, 2, 1])
     with c_auth2:
+        try:
+            st.image("logo_aksion_bleu.jpg", width=210)
+        except Exception:
+            pass
+        st.markdown("""
+        <div class="main-header">
+            <h1>🔐 AKSION FINEX — ACCÈS SÉCURISÉ</h1>
+            <p>Audit • Finance • Conseil SYSCOHADA | Espace Privé Réservé</p>
+        </div>
+        """, unsafe_allow_html=True)
         with st.form("form_login_pro"):
             st.subheader("Veuillez vous identifier")
             user_in = st.text_input("Identifiant :", placeholder="Votre identifiant")
@@ -107,12 +111,12 @@ def init_etat_dossier_vide():
 
 if "dossiers_clients" not in st.session_state:
     st.session_state["dossiers_clients"] = {
-        "Dossier Démo (PME Services & Négoce)": {
-            "raison_sociale": "KHARIT SERVICES & NÉGOCE SARL",
-            "secteur": "Commerce, Négoce & Prestations",
+        "AKSION FINEX — Dossier Démo PME": {
+            "raison_sociale": "AKSION FINEX ADVISORY",
+            "secteur": "Cabinet de Conseil / Profession Libérale",
             "pays": "Sénégal (SN - OHADA / CGI / IPRES-CSS)",
-            "identifiant_fiscal": "008452190 2G3",
-            "rccm": "SN-DKR-2022-B-14520",
+            "identifiant_fiscal": "",
+            "rccm": "",
             "adresse": "Dakar, Sénégal",
             "regime_depart": "Démarrage à zéro (Transition Informel -> Formel)",
             "exercice": "2026",
@@ -120,7 +124,7 @@ if "dossiers_clients" not in st.session_state:
         }
     }
 if "dossier_actif_cle" not in st.session_state:
-    st.session_state["dossier_actif_cle"] = "Dossier Démo (PME Services & Négoce)"
+    st.session_state["dossier_actif_cle"] = "AKSION FINEX — Dossier Démo PME"
 
 def charger_dossier_dans_session(cle_dossier):
     d = st.session_state["dossiers_clients"][cle_dossier]["data"]
@@ -418,11 +422,11 @@ def creer_titre_ouvert(type_t, piece, tiers, date_em, delai_jours, montant_ttc):
         "Reste_A_Payer": float(montant_ttc), "Statut": "À payer / À encaisser"
     }])
     st.session_state["titres_ouverts"] = pd.concat([st.session_state["titres_ouverts"], new_t], ignore_index=True)
-
-# ==============================================================================
-# 3. BARRE LATÉRALE : GESTION DES DOSSIERS CLIENTS & NAVIGATION
-# ==============================================================================
 with st.sidebar:
+    try:
+        st.image("logo_aksion_bleu.jpg", use_container_width=True)
+    except Exception:
+        pass
     st.markdown("### 🗂️ Portefeuille Dossiers Clients")
 
     if st.button("🚪 Se déconnecter", use_container_width=True):
@@ -542,15 +546,19 @@ with st.sidebar:
     st.caption(f"🆔 **NINEA/NCC :** {dos_actif.get('identifiant_fiscal') or 'Non renseigné'}")
     st.caption(f"🏛️ **RCCM :** {dos_actif.get('rccm') or 'Non renseigné'}")
 
-# ==============================================================================
-# 4. EN-TÊTE & ROUTAGE VERS LES 5 MODULES MÉTIERS
-# ==============================================================================
-st.markdown(f"""
-<div class="main-header">
-    <h1>⚖️ CABINET & ERP FINANCIER SYSCOHADA — {dos_actif['raison_sociale'].upper()}</h1>
-    <p><b>Secteur :</b> {dos_actif['secteur']} | <b>Juridiction :</b> {dos_actif['pays']} | <b>Exercice :</b> {dos_actif['exercice']}</p>
-</div>
-""", unsafe_allow_html=True)
+col_hdr_logo, col_hdr_txt = st.columns([1, 5])
+with col_hdr_logo:
+    try:
+        st.image("logo_aksion_bleu.jpg", use_container_width=True)
+    except Exception:
+        pass
+with col_hdr_txt:
+    st.markdown(f"""
+    <div class="main-header">
+        <h1>⚖️ AKSION FINEX — {dos_actif['raison_sociale'].upper()}</h1>
+        <p><b>Audit • Finance • Conseil SYSCOHADA</b> | <b>Secteur :</b> {dos_actif['secteur']} | <b>Exercice :</b> {dos_actif['exercice']}</p>
+    </div>
+    """, unsafe_allow_html=True)
 
 contexte = {
     "dos": dos_actif,
@@ -580,3 +588,4 @@ elif pole_choisi.startswith("🤖 5."):
     pole5_direction_ia.afficher(contexte)
 
 sauvegarder_session_dans_dossier(st.session_state["dossier_actif_cle"])
+
