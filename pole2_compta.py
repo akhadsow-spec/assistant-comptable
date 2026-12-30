@@ -1,6 +1,7 @@
 import streamlit as st
 import pandas as pd
 import io
+import os
 import re
 import pdfplumber
 from datetime import datetime
@@ -81,12 +82,18 @@ def generer_pdf_attestation_precompte(dos, tiers_nom, ninea_tiers, num_piece, dt
     pdf_pr = FPDF()
     pdf_pr.add_page()
     pdf_pr.set_fill_color(15, 37, 55)
-    pdf_pr.rect(10, 10, 190, 20, "F")
-    pdf_pr.set_xy(14, 14)
+    pdf_pr.rect(10, 10, 190, 24, "F")
+    if os.path.exists("logo_aksion_bleu.jpg"):
+        pdf_pr.image("logo_aksion_bleu.jpg", x=175, y=11.5, w=20)
+    pdf_pr.set_xy(14, 13)
     pdf_pr.set_font("Helvetica", "B", 11.5)
     pdf_pr.set_text_color(255, 255, 255)
-    pdf_pr.cell(0, 8, nettoyer_texte_pdf(f"ATTESTATION DE PRECOMPTE DE TVA (CGI SENEGAL) - REF {chrono_classement}"), ln=True)
-    pdf_pr.ln(8)
+    pdf_pr.cell(158, 6, nettoyer_texte_pdf(f"ATTESTATION DE PRECOMPTE DE TVA (CGI SENEGAL)"), ln=True)
+    pdf_pr.set_x(14)
+    pdf_pr.set_font("Helvetica", "", 8.5)
+    pdf_pr.set_text_color(212, 172, 13)
+    pdf_pr.cell(158, 5, nettoyer_texte_pdf(f"Cabinet AKSION FINEX | Ref. Classement CAC : {chrono_classement}"), ln=True)
+    pdf_pr.ln(10)
     pdf_pr.set_text_color(20, 20, 20)
     pdf_pr.set_font("Helvetica", "", 10.5)
     corps_pr = (
@@ -103,7 +110,6 @@ def generer_pdf_attestation_precompte(dos, tiers_nom, ninea_tiers, num_piece, dt
     )
     pdf_pr.multi_cell(0, 7, nettoyer_texte_pdf(corps_pr))
     return bytes(pdf_pr.output())
-
 def analyser_document_comptable_ia(fichier, nom_societe_courante, nettoyer_montant):
     nom = fichier.name
     nom_low = nom.lower()
@@ -197,6 +203,7 @@ def analyser_document_comptable_ia(fichier, nom_societe_courante, nettoyer_monta
         "TTC": ttc_v,
         "Texte_Brut": texte
     }
+
 def comptabiliser_lot_pieces(df_lot, enregistrer_operation_comptable, creer_titre_ouvert):
     nb_ok = 0
     chronos_crees = {}
@@ -333,6 +340,7 @@ def afficher(ctx):
                 if st.button("✅ Comptabiliser tout le lot dans le Journal Central", type="primary", key="btn_compta_lot2"):
                     nb_man, _ = comptabiliser_lot_pieces(df_lot_edit, enregistrer_operation_comptable, creer_titre_ouvert)
                     st.success(f"✅ {nb_man} pièce(s) comptabilisée(s) dans le Journal Central !")
+
         if not st.session_state["journal_central"].empty:
             with st.expander("📒 Aperçu en direct des dernières écritures & Chronos générés dans le Journal Central", expanded=True):
                 st.dataframe(st.session_state["journal_central"].tail(12), use_container_width=True)
@@ -452,12 +460,18 @@ def afficher(ctx):
             pdf_fa = FPDF()
             pdf_fa.add_page()
             pdf_fa.set_fill_color(15, 37, 55)
-            pdf_fa.rect(10, 10, 190, 20, "F")
-            pdf_fa.set_xy(14, 14)
+            pdf_fa.rect(10, 10, 190, 24, "F")
+            if os.path.exists("logo_aksion_bleu.jpg"):
+                pdf_fa.image("logo_aksion_bleu.jpg", x=175, y=11.5, w=20)
+            pdf_fa.set_xy(14, 13)
             pdf_fa.set_font("Helvetica", "B", 13)
             pdf_fa.set_text_color(255, 255, 255)
-            pdf_fa.cell(0, 8, nettoyer_texte_pdf(f"FACTURE N.o {num_fact_em}"), ln=True)
-            pdf_fa.ln(8)
+            pdf_fa.cell(158, 6, nettoyer_texte_pdf(f"FACTURE N.o {num_fact_em}"), ln=True)
+            pdf_fa.set_x(14)
+            pdf_fa.set_font("Helvetica", "", 8.5)
+            pdf_fa.set_text_color(212, 172, 13)
+            pdf_fa.cell(158, 5, nettoyer_texte_pdf(f"AKSION FINEX | Edition Facture Client Officielle"), ln=True)
+            pdf_fa.ln(10)
             pdf_fa.set_text_color(20, 20, 20)
             pdf_fa.set_font("Helvetica", "B", 10)
             pdf_fa.cell(95, 6, nettoyer_texte_pdf(f"Emetteur : {em_nom}"), border=1)

@@ -1,5 +1,6 @@
 import streamlit as st
 import pandas as pd
+import os
 from datetime import datetime
 from fpdf import FPDF
 
@@ -149,12 +150,18 @@ def afficher(ctx):
         pdf_bp = FPDF()
         pdf_bp.add_page()
         pdf_bp.set_fill_color(15, 37, 55)
-        pdf_bp.rect(10, 10, 190, 18, "F")
-        pdf_bp.set_xy(14, 14)
+        pdf_bp.rect(10, 10, 190, 24, "F")
+        if os.path.exists("logo_aksion_bleu.jpg"):
+            pdf_bp.image("logo_aksion_bleu.jpg", x=175, y=11.5, w=20)
+        pdf_bp.set_xy(14, 13)
         pdf_bp.set_font("Helvetica", "B", 12)
         pdf_bp.set_text_color(255, 255, 255)
-        pdf_bp.cell(0, 8, nettoyer_texte_pdf(f"BULLETIN DE PAIE - PERIODE {bp_periode}"), ln=True)
-        pdf_bp.ln(6)
+        pdf_bp.cell(158, 6, nettoyer_texte_pdf(f"BULLETIN DE PAIE - PERIODE {bp_periode}"), ln=True)
+        pdf_bp.set_x(14)
+        pdf_bp.set_font("Helvetica", "", 8.5)
+        pdf_bp.set_text_color(212, 172, 13)
+        pdf_bp.cell(158, 5, nettoyer_texte_pdf(f"Cabinet AKSION FINEX | Gestion Sociale & Paie SYSCOHADA"), ln=True)
+        pdf_bp.ln(10)
         pdf_bp.set_text_color(20, 20, 20)
         pdf_bp.set_font("Helvetica", "B", 10)
         pdf_bp.cell(95, 6, nettoyer_texte_pdf(f"Employeur : {dos_rh['raison_sociale']}"), border=1)

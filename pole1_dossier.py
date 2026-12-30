@@ -1,6 +1,7 @@
 import streamlit as st
 import pandas as pd
 import io
+import os
 from datetime import datetime
 from fpdf import FPDF
 from openpyxl.styles import Font, PatternFill, Alignment, Border, Side
@@ -123,7 +124,6 @@ def construire_etats_financiers_syscohada(jc_df):
     flux_investissement = -actif_immo_brut
     flux_financement = max(0.0, capital) + emprunts_dettes_fin
     tresorerie_nette = tresorerie_actif - tresorerie_passif
-
     diagnostics_ia = []
     tot_d_brut = float(jc_df["Debit"].sum()) if not jc_df.empty else 0.0
     tot_c_brut = float(jc_df["Credit"].sum()) if not jc_df.empty else 0.0
@@ -256,7 +256,7 @@ def construire_etats_financiers_syscohada(jc_df):
         ["RÉSULTAT DES ACTIVITÉS ORDINAIRES (RAO)", rao],
         ["Résultat Hors Activités Ordinaires (RHAO)", rhao],
         ["Impôts sur le résultat (89)", -impots_resultat],
-        ["RÉSULTAT NET DE L'EXERCICE", resultat_net]
+        ["RÉSULTAT NET DE l'EXERCICE", resultat_net]
     ]
 
     tft_rows = [
@@ -283,7 +283,6 @@ def construire_etats_financiers_syscohada(jc_df):
         "tot_d_brut": tot_d_brut,
         "tot_c_brut": tot_c_brut
     }
-
 def exporter_etats_syscohada_excel(dos, etats):
     buf = io.BytesIO()
     with pd.ExcelWriter(buf, engine="openpyxl") as writer:
@@ -399,17 +398,19 @@ def exporter_etats_syscohada_pdf(dos, etats, nettoyer_texte_pdf):
     pdf.add_page()
 
     pdf.set_fill_color(15, 37, 55)
-    pdf.rect(10, 10, 190, 20, "F")
+    pdf.rect(10, 10, 190, 24, "F")
+    if os.path.exists("logo_aksion_bleu.jpg"):
+        pdf.image("logo_aksion_bleu.jpg", x=174, y=11.5, w=21)
     pdf.set_xy(14, 13)
-    pdf.set_font("Helvetica", "B", 12)
+    pdf.set_font("Helvetica", "B", 11.5)
     pdf.set_text_color(255, 255, 255)
-    pdf.cell(0, 6, nettoyer_texte_pdf(f"ETATS FINANCIERS ANNUELS SYSCOHADA - {dos['raison_sociale'].upper()}"), ln=True)
+    pdf.cell(158, 6, nettoyer_texte_pdf(f"ETATS FINANCIERS ANNUELS SYSCOHADA - {dos['raison_sociale'].upper()}"), ln=True)
     pdf.set_x(14)
-    pdf.set_font("Helvetica", "", 9)
+    pdf.set_font("Helvetica", "", 8.5)
     pdf.set_text_color(212, 172, 13)
-    pdf.cell(0, 5, nettoyer_texte_pdf(f"Exercice : {dos['exercice']} | NINEA/NCC : {dos.get('identifiant_fiscal') or 'En cours'} | Edite le {datetime.now().strftime('%d/%m/%Y')}"), ln=True)
+    pdf.cell(158, 5, nettoyer_texte_pdf(f"Cabinet AKSION FINEX | Exercice : {dos['exercice']} | NINEA : {dos.get('identifiant_fiscal') or 'En cours'} | {datetime.now().strftime('%d/%m/%Y')}"), ln=True)
 
-    pdf.ln(6)
+    pdf.ln(8)
     pdf.set_font("Helvetica", "B", 10.5)
     pdf.set_text_color(15, 37, 55)
     pdf.cell(0, 7, nettoyer_texte_pdf("1. BILAN ACTIF (EN FCFA)"), ln=True)
@@ -650,12 +651,18 @@ def afficher(ctx):
                     pdf_cac = FPDF()
                     pdf_cac.add_page()
                     pdf_cac.set_fill_color(15, 37, 55)
-                    pdf_cac.rect(10, 10, 190, 18, "F")
-                    pdf_cac.set_xy(14, 14)
+                    pdf_cac.rect(10, 10, 190, 22, "F")
+                    if os.path.exists("logo_aksion_bleu.jpg"):
+                        pdf_cac.image("logo_aksion_bleu.jpg", x=176, y=11.5, w=19)
+                    pdf_cac.set_xy(14, 13)
                     pdf_cac.set_font("Helvetica", "B", 11)
                     pdf_cac.set_text_color(255, 255, 255)
-                    pdf_cac.cell(0, 7, nettoyer_texte_pdf(f"BORDEREAU DE CLASSEMENT COMMISSAIRE AUX COMPTES - {dos['raison_sociale']}"), ln=True)
-                    pdf_cac.ln(6)
+                    pdf_cac.cell(160, 6, nettoyer_texte_pdf(f"BORDEREAU DE CLASSEMENT CAC - {dos['raison_sociale']}"), ln=True)
+                    pdf_cac.set_x(14)
+                    pdf_cac.set_font("Helvetica", "", 8.5)
+                    pdf_cac.set_text_color(212, 172, 13)
+                    pdf_cac.cell(160, 5, nettoyer_texte_pdf(f"Cabinet AKSION FINEX | Exercice {dos['exercice']} | Edite le {datetime.now().strftime('%d/%m/%Y')}"), ln=True)
+                    pdf_cac.ln(8)
                     pdf_cac.set_text_color(20, 20, 20)
                     pdf_cac.set_font("Helvetica", "B", 8.5)
                     pdf_cac.cell(28, 6, "Chrono", border=1)
@@ -678,7 +685,6 @@ def afficher(ctx):
                         type="primary",
                         key="dl_bordereau_cac"
                     )
-
     with sp1_3:
         st.subheader("✅ Checklist de Contrôle Mensuel Senior (SYSCOHADA)")
         nb_ok_chk = 0

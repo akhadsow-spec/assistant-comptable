@@ -16,6 +16,7 @@ import pole2_compta
 import pole3_finances
 import pole4_rh_fiscal
 import pole5_direction_ia
+import pole6_consultation_ia
 
 st.set_page_config(
     page_title="AKSION FINEX — Audit, Finance & Conseil SYSCOHADA",
@@ -99,7 +100,6 @@ if not st.session_state["authentifie"]:
                 else:
                     st.error("❌ Identifiant ou mot de passe incorrect.")
     st.stop()
-
 def init_etat_dossier_vide():
     return {
         "journal_central": pd.DataFrame(columns=COLONNES_JOURNAL_CENTRAL),
@@ -236,6 +236,8 @@ def detecter_identite_document(texte_brut, nom_fichier=""):
                 "adresse": adresse_trouvee,
                 "source": nom_fichier
             }
+
+
 def trouver_index_colonne(colonnes, mots_cles, defaut=0):
     for i, col in enumerate(colonnes):
         c_low = str(col).lower().strip()
@@ -243,6 +245,7 @@ def trouver_index_colonne(colonnes, mots_cles, defaut=0):
             if mc in c_low:
                 return i
     return min(defaut, max(0, len(colonnes) - 1))
+
 
 def convertir_date_propre(val):
     if pd.isna(val):
@@ -256,6 +259,7 @@ def convertir_date_propre(val):
         except Exception:
             pass
     return s
+
 
 def extraire_solde_automatique(df, col_deb, col_cred):
     solde_trouve = None
@@ -315,6 +319,7 @@ def parser_texte_en_dataframe(texte_brut):
         return pd.DataFrame(records)
     return pd.DataFrame({"Texte_Brut": lignes})
 
+
 def lire_un_fichier(fichier):
     nom = fichier.name.lower()
     try:
@@ -365,6 +370,7 @@ def lire_un_fichier(fichier):
         st.error(f"Erreur de lecture du fichier {fichier.name} : {e}")
     return pd.DataFrame()
 
+
 def lire_plusieurs_fichiers(liste_fichiers):
     if not liste_fichiers:
         return pd.DataFrame()
@@ -377,6 +383,7 @@ def lire_plusieurs_fichiers(liste_fichiers):
     if not dfs:
         return pd.DataFrame()
     return pd.concat(dfs, ignore_index=True)
+
 
 def attribuer_chrono_classement(journal_code):
     j_up = str(journal_code or "OD").strip().upper()
@@ -396,6 +403,7 @@ def attribuer_chrono_classement(journal_code):
     prochain = (max(nums) + 1) if nums else 1
     return f"{base}/{prochain:03d}"
 
+
 def enregistrer_operation_comptable(lignes_ecritures, mode_treso="Non précisé"):
     if not lignes_ecritures:
         return ""
@@ -408,6 +416,7 @@ def enregistrer_operation_comptable(lignes_ecritures, mode_treso="Non précisé"
     df_new = pd.DataFrame(lignes_ecritures)
     st.session_state["journal_central"] = pd.concat([st.session_state["journal_central"], df_new], ignore_index=True)
     return chrono
+
 
 def creer_titre_ouvert(type_t, piece, tiers, date_em, delai_jours, montant_ttc):
     try:
@@ -422,6 +431,7 @@ def creer_titre_ouvert(type_t, piece, tiers, date_em, delai_jours, montant_ttc):
         "Reste_A_Payer": float(montant_ttc), "Statut": "À payer / À encaisser"
     }])
     st.session_state["titres_ouverts"] = pd.concat([st.session_state["titres_ouverts"], new_t], ignore_index=True)
+
 with st.sidebar:
     try:
         st.image("logo_aksion_bleu.jpg", use_container_width=True)
@@ -537,7 +547,8 @@ with st.sidebar:
             "📒 2. Comptabilité, Factures & Tiers",
             "🏦 3. Trésorerie, Banques & Prévisions",
             "👥 4. RH, Paie & Déclarations (e-Tax/DSN)",
-            "🤖 5. Direction, Courbes, IA & Veille"
+            "🤖 5. Direction, Courbes, IA & Veille",
+            "🩺 6. Consultation Client, Devis & IA"
         ]
     )
 
@@ -573,7 +584,10 @@ contexte = {
     "enregistrer_operation_comptable": enregistrer_operation_comptable,
     "creer_titre_ouvert": creer_titre_ouvert,
     "detecter_identite_document": detecter_identite_document,
-    "attribuer_chrono_classement": attribuer_chrono_classement
+    "attribuer_chrono_classement": attribuer_chrono_classement,
+    "init_etat_dossier_vide": init_etat_dossier_vide,
+    "charger_dossier_dans_session": charger_dossier_dans_session,
+    "sauvegarder_session_dans_dossier": sauvegarder_session_dans_dossier
 }
 
 if pole_choisi.startswith("🏢 1."):
@@ -586,6 +600,7 @@ elif pole_choisi.startswith("👥 4."):
     pole4_rh_fiscal.afficher(contexte)
 elif pole_choisi.startswith("🤖 5."):
     pole5_direction_ia.afficher(contexte)
+elif pole_choisi.startswith("🩺 6."):
+    pole6_consultation_ia.afficher(contexte)
 
 sauvegarder_session_dans_dossier(st.session_state["dossier_actif_cle"])
-

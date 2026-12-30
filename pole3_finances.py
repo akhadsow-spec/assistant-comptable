@@ -103,10 +103,10 @@ def afficher(ctx):
 
                 if titre_selectionne != "Mouvement libre (Hors facture pré-enregistrée)":
                     idx_sel = int(titre_selectionne.split("|")[0].replace("#", "").strip())
-                    nouv_regle = float(st.session_state["titres_ouverts"].at[idx_sel, "Montant_Regle"]) + mnt_reg
+                    nouv_regle = float(st.session_state["titres_ouverts"].at[idx_sel, "Regle"]) + mnt_reg
                     tot_ttc_t = float(st.session_state["titres_ouverts"].at[idx_sel, "Montant_TTC"])
                     nouv_reste = max(0.0, tot_ttc_t - nouv_regle)
-                    st.session_state["titres_ouverts"].at[idx_sel, "Montant_Regle"] = nouv_regle
+                    st.session_state["titres_ouverts"].at[idx_sel, "Regle"] = nouv_regle
                     st.session_state["titres_ouverts"].at[idx_sel, "Reste_A_Payer"] = nouv_reste
                     st.session_state["titres_ouverts"].at[idx_sel, "Statut"] = "🟢 Soldé" if nouv_reste < 1 else "🟠 Partiel"
 
@@ -128,7 +128,6 @@ def afficher(ctx):
             bqm2.metric("Total Décaissements (Crédit)", f"{tot_sorties:,.0f} FCFA".replace(",", " "))
             bqm3.metric(f"Solde Comptable {bq_consult}", f"{(tot_entrees - tot_sorties):,.0f} FCFA".replace(",", " "))
             st.dataframe(ops_bq, use_container_width=True)
-
     with sp3_2:
         st.subheader("🏦 État de Rapprochement Bancaire Officiel (Modèle DAF & Formules Excel)")
         id_b1, id_b2, id_b3 = st.columns(3)
@@ -269,6 +268,7 @@ def afficher(ctx):
         bc1.metric("💰 Trésorerie Consolidée", f"{df_bc_edit['Solde Disponible (FCFA)'].fillna(0).sum():,.0f} FCFA".replace(",", " "))
         bc2.metric("📑 Cautions Soumission", f"{df_bc_edit['Cautions Soumission (FCFA)'].fillna(0).sum():,.0f} FCFA".replace(",", " "))
         bc3.metric("🛡️ Cautions Bonne Exécution", f"{df_bc_edit['Cautions Bonne Exécution (FCFA)'].fillna(0).sum():,.0f} FCFA".replace(",", " "))
+
     with sp3_4:
         st.subheader("📅 Plan de Trésorerie Prévisionnel à 90 Jours & Détection d'Impasse")
         jc_tr = st.session_state["journal_central"]
