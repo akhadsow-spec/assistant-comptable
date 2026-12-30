@@ -11,7 +11,6 @@ try:
 except ImportError:
     GENAI_DISPO = False
 
-
 def nettoyer_texte_pdf(texte):
     if not texte:
         return ""
@@ -24,7 +23,6 @@ def nettoyer_texte_pdf(texte):
     for k, v in remplacements.items():
         texte = texte.replace(k, v)
     return texte.encode("latin-1", "replace").decode("latin-1")
-
 
 class OrdonnancePDF(FPDF):
     def header(self):
@@ -43,15 +41,14 @@ class OrdonnancePDF(FPDF):
         self.set_x(38)
         self.set_font("Helvetica", "I", 8)
         self.set_text_color(212, 172, 13)
-        self.cell(0, 5, f"Ordonnance Financiere & Proposition d'Honoraires - Date : {datetime.now().strftime('%d/%m/%Y')}", ln=True)
+        self.cell(0, 5, f"Cabinet AKSION FINEX - Dakar / Espace OHADA - Date : {datetime.now().strftime('%d/%m/%Y')}", ln=True)
         self.ln(8)
 
     def footer(self):
         self.set_y(-15)
         self.set_font("Helvetica", "I", 8)
         self.set_text_color(100, 110, 120)
-        self.cell(0, 10, f"AKSION FINEX - Dakar / Espace OHADA - Page {self.page_no()}/{{nb}}", align="C")
-
+        self.cell(0, 10, f"AKSION FINEX - Audit, Finance & Conseil SYSCOHADA - Page {self.page_no()}/{{nb}}", align="C")
 
 def analyser_pieces_prospect(fichiers_bal, fichiers_flux, ctx):
     res = {
@@ -261,7 +258,6 @@ def generer_pdf_ordonnance(infos_client, tarification, rapport_ia):
 
     return bytes(pdf.output())
 
-
 def calculer_tarification_aksion(statut, pieces, salaries, comptes, retards, besoin_creation, besoin_bp, scan_pieces=None):
     scan_pieces = scan_pieces or {}
     pieces_reelles = max(pieces, int(scan_pieces.get("lignes_flux", 0)))
@@ -325,6 +321,123 @@ def calculer_tarification_aksion(statut, pieces, salaries, comptes, retards, bes
         "pieces_retenues": pieces_reelles
     }
 
+def generer_plaquette_cabinet_pdf():
+    pdf = OrdonnancePDF()
+    pdf.alias_nb_pages()
+    pdf.add_page()
+    pdf.set_auto_page_break(auto=True, margin=18)
+
+    pdf.set_fill_color(244, 246, 249)
+    pdf.set_draw_color(212, 172, 13)
+    pdf.rect(10, 38, 190, 26, "FD")
+    pdf.set_xy(14, 41)
+    pdf.set_font("Helvetica", "B", 12)
+    pdf.set_text_color(15, 37, 55)
+    pdf.cell(182, 6, "PLAQUETTE DE PRESENTATION & OFFRE DE SERVICES", ln=True)
+    pdf.set_x(14)
+    pdf.set_font("Helvetica", "", 9.5)
+    pdf.set_text_color(40, 40, 40)
+    pdf.multi_cell(182, 5, nettoyer_texte_pdf(
+        "AKSION FINEX accompagne les TPE, PME, GIE, commercants et entrepreneurs au Senegal et dans l'espace OHADA pour securiser leur tresorerie, assurer leur conformite fiscale/sociale et structurer leur croissance."
+    ))
+
+    pdf.ln(5)
+    pdf.set_font("Helvetica", "B", 11)
+    pdf.set_text_color(15, 37, 55)
+    pdf.cell(0, 7, "1. QUI SOMMES-NOUS ? NOTRE MISSION AUPRES DES DIRIGEANTS", ln=True)
+    pdf.set_font("Helvetica", "", 9.5)
+    pdf.set_text_color(30, 30, 30)
+    pdf.multi_cell(190, 5.2, nettoyer_texte_pdf(
+        "De nombreux entrepreneurs perdent de l'argent chaque mois faute de visibilite sur leurs marges reelles, subissent des redressements fiscaux (DGID / DGI) ou sociaux (IPRES / CSS / CNPS) ou voient leurs dossiers de credit refuses par les banques. "
+        "Recruter un comptable interne qualifie coute entre 350 000 et 600 000 F CFA/mois hors charges. AKSION FINEX vous offre la puissance d'une direction financiere externalisee et d'une suite digitale SYSCOHADA pour 3 a 5 fois moins cher."
+    ))
+
+    pdf.ln(4)
+    pdf.set_font("Helvetica", "B", 11)
+    pdf.set_text_color(15, 37, 55)
+    pdf.cell(0, 7, "2. NOS 4 POLES D'EXPERTISE & D'ACCOMPAGNEMENT OPERATIONNEL", ln=True)
+
+    poles_pres = [
+        ("POLE A - Formalisation & Transition Informel -> Formel",
+         "Creation juridique (SUARL, SARL, EI, GIE), immatriculation RCCM et NINEA, ouverture du bilan initial SYSCOHADA et separation claire entre les finances personnelles du dirigeant et la tresorerie de l'entreprise."),
+        ("POLE B - Tenue Materielle & Assistance Comptable SYSCOHADA",
+         "Collecte digitale de vos pieces (factures, recus, releves bancaires, Wave, Orange Money), saisie chronologique normee, rapprochements bancaires mensuels, suivi des creances clients/fournisseurs et preparation des etats financiers annuels (Bilan, Compte de Resultat, TFT)."),
+        ("POLE C - Gestion Sociale, Paie & Conformite Fiscale (e-Tax / DSN)",
+         "Edition des bulletins de paie conformes, calcul des cotisations sociales (IPRES, CSS, CFCE au Senegal / CNPS, FDFP en Cote d'Ivoire), preparation de vos teledeclarations mensuelles et annuelles (TVA, precomptes, BRS 5%, BNC, impots sur salaires)."),
+        ("POLE D - Pilotage de Tresorerie & Conseil Dirigeant (DAF Externalise)",
+         "Diagnostic clinique anti-fuites de tresorerie, plans de tresorerie previsionnels a 30/60/90 jours, recouvrement amiable et OHADA des impayes, et montage de dossiers de financement bancaire.")
+    ]
+    for titre_p, desc_p in poles_pres:
+        pdf.set_x(10)
+        pdf.set_font("Helvetica", "B", 9.8)
+        pdf.set_text_color(15, 37, 55)
+        pdf.multi_cell(190, 5.5, nettoyer_texte_pdf(titre_p))
+        pdf.set_x(10)
+        pdf.set_font("Helvetica", "", 9.2)
+        pdf.set_text_color(35, 35, 35)
+        pdf.multi_cell(190, 4.8, nettoyer_texte_pdf(desc_p))
+        pdf.ln(2)
+
+    pdf.add_page()
+    pdf.set_font("Helvetica", "B", 11)
+    pdf.set_text_color(15, 37, 55)
+    pdf.cell(0, 7, "3. NOS FORMULES D'ACCOMPAGNEMENT MENSUEL (TARIFS INDICATIFS HT)", ln=True)
+    pdf.ln(1)
+
+    pdf.set_fill_color(15, 37, 55)
+    pdf.set_text_color(255, 255, 255)
+    pdf.set_font("Helvetica", "B", 9)
+    pdf.cell(42, 8, "Formule", border=1, fill=True)
+    pdf.cell(48, 8, "Cible Ideale", border=1, fill=True)
+    pdf.cell(62, 8, "Prestations Incluses", border=1, fill=True)
+    pdf.cell(38, 8, "Tarif Mensuel HT", border=1, align="R", fill=True, ln=True)
+
+    offres = [
+        ("PACK ESSENTIEL", "TPE, GIE, Commercants en demarrage", "Tenue mensuelle, suivi caisse & Wave/OM, declarations de base", "Des 50 000 F CFA"),
+        ("PACK CROISSANCE", "PME, Negoce, Prestataires, Services", "Compta SYSCOHADA, rapprochement bancaire, paie & e-Tax/DSN", "Des 100 000 F CFA"),
+        ("PACK PILOTAGE DAF", "PME en croissance, BTP, Multi-flux", "Audit croise mensuel, budget tresorerie 90j & reporting dirigeant", "Des 200 000 F CFA")
+    ]
+    pdf.set_text_color(25, 25, 25)
+    pdf.set_font("Helvetica", "", 8.5)
+    for f_nom, f_cible, f_prest, f_prix in offres:
+        pdf.cell(42, 9, nettoyer_texte_pdf(f_nom), border=1)
+        pdf.cell(48, 9, nettoyer_texte_pdf(f_cible)[:30], border=1)
+        pdf.cell(62, 9, nettoyer_texte_pdf(f_prest)[:40], border=1)
+        pdf.set_font("Helvetica", "B", 8.5)
+        pdf.cell(38, 9, nettoyer_texte_pdf(f_prix), border=1, align="R", ln=True)
+        pdf.set_font("Helvetica", "", 8.5)
+
+    pdf.ln(6)
+    pdf.set_font("Helvetica", "B", 11)
+    pdf.set_text_color(15, 37, 55)
+    pdf.cell(0, 7, "4. NOTRE METHODE EN 3 ETAPES & ENGAGEMENTS QUALITE", ln=True)
+    etapes_m = [
+        "- Etape 1 - Consultation & Ordonnance Financiere : Analyse de vos pieces reelles, identification des risques fiscaux/sociaux et remise d'un devis transparent calibre sur votre volume reel.",
+        "- Etape 2 - Mise en Route & Structuration : Formalisation (RCCM/NINEA) ou reprise de votre historique, ouverture de votre espace dedie et mise en place de la collecte digitale.",
+        "- Etape 3 - Pilotage Mensuel & Serenite : Vous nous transmettez vos pieces (meme par photo ou PDF), nous produisons vos comptes, preparons vos declarations et vous livrons vos indicateurs cles.",
+        "- Conformite & Deontologie : Nos missions d'assistance administrative, financiere, de tenue materielle et de conseil sont realisees dans le strict respect des dispositions legales OHADA et nationales en vigueur."
+    ]
+    pdf.set_font("Helvetica", "", 9.3)
+    pdf.set_text_color(30, 30, 30)
+    for et in etapes_m:
+        pdf.set_x(10)
+        pdf.multi_cell(190, 5, nettoyer_texte_pdf(et))
+        pdf.ln(1.5)
+
+    pdf.ln(5)
+    pdf.set_fill_color(15, 37, 55)
+    pdf.rect(10, pdf.get_y(), 190, 18, "F")
+    pdf.set_xy(14, pdf.get_y() + 3)
+    pdf.set_font("Helvetica", "B", 10)
+    pdf.set_text_color(212, 172, 13)
+    pdf.cell(182, 5.5, "CONTACTEZ AKSION FINEX - DEMANDEZ VOTRE DIAGNOSTIC FINANCIER", ln=True)
+    pdf.set_x(14)
+    pdf.set_font("Helvetica", "", 9)
+    pdf.set_text_color(255, 255, 255)
+    pdf.cell(182, 5.5, "Siege : Dakar, Senegal | Zone d'intervention : Senegal, Cote d'Ivoire & Espace OHADA", ln=True)
+
+    return bytes(pdf.output())
+
 def generer_diagnostic_secours(infos, tarif):
     est_sn = "SN" in infos["pays"] or "Sénégal" in infos["pays"]
     admin_fisc = "DGID (e-Tax)" if est_sn else "DGI (e-Impôts)"
@@ -346,7 +459,6 @@ def generer_diagnostic_secours(infos, tarif):
 - **Étape 2 (Semaines 2 à 4) — Reprise & Collecte :** Ouverture du bilan initial, mise en place de la collecte digitale (factures, Wave, Orange Money, relevés bancaires).
 - **Étape 3 (Chaque mois) — Pilotage Continu :** Saisie automatisée, rapprochements bancaires, déclarations fiscales ({admin_fisc}) et sociales ({admin_soc}), et remise de votre tableau de bord dirigeant.""".replace(",", " ")
 
-
 def generer_diagnostic_ia(infos, tarif):
     cle_api = st.secrets.get("GEMINI_API_KEY", "")
     if not GENAI_DISPO or not cle_api:
@@ -367,150 +479,204 @@ def generer_diagnostic_ia(infos, tarif):
     except Exception:
         return generer_diagnostic_secours(infos, tarif), False
 
-
 def afficher(ctx):
-    st.subheader("🩺 Consultation Client & Diagnostic Financier Intelligent (AKSION FINEX)")
-    st.caption("Importez les pièces réelles du prospect (Balance, Relevés Banque/Wave/OM, Factures) pour pré-remplir automatiquement la fiche, puis corrigez ou complétez librement avant de lancer le diagnostic.")
+    tab_consult, tab_portefeuille = st.tabs([
+        "🩺 6.1 Consultation Prospect & Ordonnance IA",
+        "📊 6.2 Tableau de Bord Portefeuille Cabinet AKSION FINEX"
+    ])
 
-    st.markdown("**📎 1. Importer les documents réels du prospect (Auto-remplissage instantané) :**")
-    up_c1, up_c2 = st.columns(2)
-    with up_c1:
-        f_bal_p6 = st.file_uploader("Entreprise formelle : Balance / Grand Livre (Excel, CSV, PDF)", type=["xlsx", "xls", "csv", "pdf"], accept_multiple_files=True, key="p6_up_bal")
-    with up_c2:
-        f_flx_p6 = st.file_uploader("Informel / PME : Relevés Banque, Wave, OM ou Factures (PDF, Excel, CSV, JPG/PNG)", type=["pdf", "xlsx", "xls", "csv", "jpg", "jpeg", "png", "txt"], accept_multiple_files=True, key="p6_up_flx")
+    with tab_consult:
+        st.subheader("🩺 Consultation Client & Diagnostic Financier Intelligent (AKSION FINEX)")
+        st.caption("Importez les pièces réelles du prospect (Balance, Relevés Banque/Wave/OM, Factures) pour pré-remplir automatiquement la fiche, puis corrigez ou complétez librement avant de lancer le diagnostic.")
 
-    sig_fichiers = tuple((f.name, f.size) for f in (f_bal_p6 or []) + (f_flx_p6 or []))
-    if sig_fichiers != st.session_state.get("p6_sig_fichiers", ()):
-        st.session_state["p6_sig_fichiers"] = sig_fichiers
-        if sig_fichiers:
-            scan_auto = analyser_pieces_prospect(f_bal_p6, f_flx_p6, ctx)
-            st.session_state["p6_scan_auto"] = scan_auto
-            if scan_auto["nom_detecte"]:
-                st.session_state["p6_nom"] = scan_auto["nom_detecte"]
-            st.session_state["p6_statut"] = scan_auto["statut_detecte"]
-            st.session_state["p6_regime"] = scan_auto["regime_detecte"]
-            st.session_state["p6_pieces"] = int(scan_auto["pieces_detectees"])
-            st.session_state["p6_comptes"] = int(scan_auto["comptes_detectes"])
-            st.session_state["p6_retards"] = scan_auto["retards_detectes"]
-            st.session_state["p6_creation"] = ("Informel" in scan_auto["statut_detecte"])
-            st.success(f"⚡ Auto-remplissage effectué depuis vos {len(sig_fichiers)} document(s) ! Vérifiez ou corrigez les champs ci-dessous si besoin.")
-        else:
-            st.session_state["p6_scan_auto"] = {}
+        st.markdown("**📎 1. Importer les documents réels du prospect (Auto-remplissage instantané) :**")
+        up_c1, up_c2 = st.columns(2)
+        with up_c1:
+            f_bal_p6 = st.file_uploader("Entreprise formelle : Balance / Grand Livre (Excel, CSV, PDF)", type=["xlsx", "xls", "csv", "pdf"], accept_multiple_files=True, key="p6_up_bal")
+        with up_c2:
+            f_flx_p6 = st.file_uploader("Informel / PME : Relevés Banque, Wave, OM ou Factures (PDF, Excel, CSV, JPG/PNG)", type=["pdf", "xlsx", "xls", "csv", "jpg", "jpeg", "png", "txt"], accept_multiple_files=True, key="p6_up_flx")
 
-    scan_courant = st.session_state.get("p6_scan_auto", {})
-    if scan_courant.get("resume_audit"):
-        st.info(f"🔎 **Pré-analyse détectée :** {scan_courant['resume_audit']}")
+        sig_fichiers = tuple((f.name, f.size) for f in (f_bal_p6 or []) + (f_flx_p6 or []))
+        if sig_fichiers != st.session_state.get("p6_sig_fichiers", ()):
+            st.session_state["p6_sig_fichiers"] = sig_fichiers
+            if sig_fichiers:
+                scan_auto = analyser_pieces_prospect(f_bal_p6, f_flx_p6, ctx)
+                st.session_state["p6_scan_auto"] = scan_auto
+                if scan_auto["nom_detecte"]:
+                    st.session_state["p6_nom"] = scan_auto["nom_detecte"]
+                st.session_state["p6_statut"] = scan_auto["statut_detecte"]
+                st.session_state["p6_regime"] = scan_auto["regime_detecte"]
+                st.session_state["p6_pieces"] = int(scan_auto["pieces_detectees"])
+                st.session_state["p6_comptes"] = int(scan_auto["comptes_detectes"])
+                st.session_state["p6_retards"] = scan_auto["retards_detectes"]
+                st.session_state["p6_creation"] = ("Informel" in scan_auto["statut_detecte"])
+                st.success(f"⚡ Auto-remplissage effectué depuis vos {len(sig_fichiers)} document(s) ! Vérifiez ou corrigez les champs ci-dessous si besoin.")
+            else:
+                st.session_state["p6_scan_auto"] = {}
 
-    st.markdown("**✍️ 2. Vérifier, corriger ou compléter les informations du prospect :**")
-    with st.form("form_consult_p6"):
-        c1, c2 = st.columns(2)
-        with c1:
-            nom_ent = st.text_input("Nom de l'entreprise ou projet :", key="p6_nom", placeholder="Ex: Société Teranga Négoce")
-            dirigeant = st.text_input("Nom du dirigeant :", key="p6_dirigeant", placeholder="Ex: M. Moussa Ndiaye")
-            tel = st.text_input("Téléphone / WhatsApp :", key="p6_tel", placeholder="Ex: +221 77 000 00 00")
-            pays = st.selectbox("Pays / Juridiction :", ["Sénégal (SN - OHADA / CGI / IPRES-CSS)", "Côte d'Ivoire (CI - OHADA / CGI / CNPS)", "Zone UEMOA / CEMAC"], key="p6_pays")
-            secteur = st.selectbox("Secteur d'activité :", ["Commerce, Négoce & Prestations", "BTP, Immobilier & Industrie", "Courtage d'Assurance (Code CIMA)", "Cabinet de Conseil / Profession Libérale"], key="p6_secteur")
-        with c2:
-            statut = st.selectbox("Statut actuel :", ["Informel (Sans NINEA ni RCCM)", "Entreprise Individuelle (SUARL / EI)", "Société (SARL / SA / SAS)", "GIE / Association"], key="p6_statut")
-            regime = st.selectbox("Régime fiscal :", ["Non immatriculé / Informel", "CGU (Contribution Globale Unique)", "Régime Réel Normal / Simplifié"], key="p6_regime")
-            pieces = st.number_input("Volume mensuel estimé (factures + reçus) :", min_value=5, max_value=2000, value=st.session_state.get("p6_pieces", 40), step=5, key="p6_pieces")
-            salaries = st.number_input("Nombre de salariés :", min_value=0, max_value=200, value=st.session_state.get("p6_salaries", 2), step=1, key="p6_salaries")
-            comptes = st.number_input("Comptes Banques + Wave / Orange Money :", min_value=1, max_value=20, value=st.session_state.get("p6_comptes", 2), step=1, key="p6_comptes")
+        scan_courant = st.session_state.get("p6_scan_auto", {})
+        if scan_courant.get("resume_audit"):
+            st.info(f"🔎 **Pré-analyse détectée :** {scan_courant['resume_audit']}")
 
-        retards = st.selectbox("Situation comptable et fiscale actuelle :", [
-            "Aucun retard (à jour)",
-            "Retards fiscaux / sociaux (< 1 an)",
-            "Comptabilité bloquée / Contrôle en cours (> 1 an)"
-        ], key="p6_retards")
-        b1, b2 = st.columns(2)
-        with b1:
-            besoin_creation = st.checkbox("Inclure la formalisation (RCCM / NINEA)", key="p6_creation")
-        with b2:
-            besoin_bp = st.checkbox("Inclure un Business Plan / Dossier bancaire", key="p6_bp")
+        st.markdown("**✍️ 2. Vérifier, corriger ou compléter les informations du prospect :**")
+        with st.form("form_consult_p6"):
+            c1, c2 = st.columns(2)
+            with c1:
+                nom_ent = st.text_input("Nom de l'entreprise ou projet :", key="p6_nom", placeholder="Ex: Société Teranga Négoce")
+                dirigeant = st.text_input("Nom du dirigeant :", key="p6_dirigeant", placeholder="Ex: M. Moussa Ndiaye")
+                tel = st.text_input("Téléphone / WhatsApp :", key="p6_tel", placeholder="Ex: +221 77 000 00 00")
+                pays = st.selectbox("Pays / Juridiction :", ["Sénégal (SN - OHADA / CGI / IPRES-CSS)", "Côte d'Ivoire (CI - OHADA / CGI / CNPS)", "Zone UEMOA / CEMAC"], key="p6_pays")
+                secteur = st.selectbox("Secteur d'activité :", ["Commerce, Négoce & Prestations", "BTP, Immobilier & Industrie", "Courtage d'Assurance (Code CIMA)", "Cabinet de Conseil / Profession Libérale"], key="p6_secteur")
+            with c2:
+                statut = st.selectbox("Statut actuel :", ["Informel (Sans NINEA ni RCCM)", "Entreprise Individuelle (SUARL / EI)", "Société (SARL / SA / SAS)", "GIE / Association"], key="p6_statut")
+                regime = st.selectbox("Régime fiscal :", ["Non immatriculé / Informel", "CGU (Contribution Globale Unique)", "Régime Réel Normal / Simplifié"], key="p6_regime")
+                pieces = st.number_input("Volume mensuel estimé (factures + reçus) :", min_value=5, max_value=2000, value=st.session_state.get("p6_pieces", 40), step=5, key="p6_pieces")
+                salaries = st.number_input("Nombre de salariés :", min_value=0, max_value=200, value=st.session_state.get("p6_salaries", 2), step=1, key="p6_salaries")
+                comptes = st.number_input("Comptes Banques + Wave / Orange Money :", min_value=1, max_value=20, value=st.session_state.get("p6_comptes", 2), step=1, key="p6_comptes")
 
-        objectif = st.text_input("Objectif prioritaire du dirigeant :", value="Sortir de l'informel, éviter les redressements et structurer la trésorerie", key="p6_obj")
-        btn_diag = st.form_submit_button("🩺 Valider & Générer l'Ordonnance Financière + Devis", type="primary", use_container_width=True)
-    if btn_diag:
-        if not nom_ent.strip():
-            st.warning("Veuillez renseigner le nom de l'entreprise ou du projet.")
-        else:
-            with st.spinner("Génération de l'Ordonnance Financière AKSION FINEX..."):
-                infos = {
-                    "nom": nom_ent.strip(),
-                    "dirigeant": dirigeant.strip() or "Non précisé",
-                    "telephone": tel.strip() or "Non précisé",
-                    "pays": pays,
-                    "secteur": secteur,
-                    "statut": statut,
-                    "regime": regime,
-                    "pieces": int(pieces),
-                    "salaries": int(salaries),
-                    "comptes": int(comptes),
-                    "retards": retards,
-                    "objectif": objectif.strip(),
-                    "audit_pieces": scan_courant.get("resume_audit", "")
+            retards = st.selectbox("Situation comptable et fiscale actuelle :", [
+                "Aucun retard (à jour)",
+                "Retards fiscaux / sociaux (< 1 an)",
+                "Comptabilité bloquée / Contrôle en cours (> 1 an)"
+            ], key="p6_retards")
+            b1, b2 = st.columns(2)
+            with b1:
+                besoin_creation = st.checkbox("Inclure la formalisation (RCCM / NINEA)", key="p6_creation")
+            with b2:
+                besoin_bp = st.checkbox("Inclure un Business Plan / Dossier bancaire", key="p6_bp")
+
+            objectif = st.text_input("Objectif prioritaire du dirigeant :", value="Sortir de l'informel, éviter les redressements et structurer la trésorerie", key="p6_obj")
+            btn_diag = st.form_submit_button("🩺 Valider & Générer l'Ordonnance Financière + Devis", type="primary", use_container_width=True)
+
+        if btn_diag:
+            if not nom_ent.strip():
+                st.warning("Veuillez renseigner le nom de l'entreprise ou du projet.")
+            else:
+                with st.spinner("Génération de l'Ordonnance Financière AKSION FINEX..."):
+                    infos = {
+                        "nom": nom_ent.strip(),
+                        "dirigeant": dirigeant.strip() or "Non précisé",
+                        "telephone": tel.strip() or "Non précisé",
+                        "pays": pays,
+                        "secteur": secteur,
+                        "statut": statut,
+                        "regime": regime,
+                        "pieces": int(pieces),
+                        "salaries": int(salaries),
+                        "comptes": int(comptes),
+                        "retards": retards,
+                        "objectif": objectif.strip(),
+                        "audit_pieces": scan_courant.get("resume_audit", "")
+                    }
+                    tarif = calculer_tarification_aksion(statut, pieces, salaries, comptes, retards, besoin_creation, besoin_bp, scan_courant)
+                    rapport_ia, mode_gemini = generer_diagnostic_ia(infos, tarif)
+                st.session_state["consult_p6_res"] = {
+                    "infos": infos,
+                    "tarif": tarif,
+                    "scan": scan_courant,
+                    "rapport": rapport_ia,
+                    "gemini": mode_gemini
                 }
-                tarif = calculer_tarification_aksion(statut, pieces, salaries, comptes, retards, besoin_creation, besoin_bp, scan_courant)
-                rapport_ia, mode_gemini = generer_diagnostic_ia(infos, tarif)
-            st.session_state["consult_p6_res"] = {
-                "infos": infos,
-                "tarif": tarif,
-                "scan": scan_courant,
-                "rapport": rapport_ia,
-                "gemini": mode_gemini
-            }
 
-    if "consult_p6_res" in st.session_state:
-        res = st.session_state["consult_p6_res"]
-        inf, trf, rap = res["infos"], res["tarif"], res["rapport"]
-        st.divider()
-        m1, m2, m3, m4 = st.columns(4)
-        m1.metric("Score Complexité", f"{trf['score']} / 100", f"{trf['pieces_retenues']} pièces retenues")
-        m2.metric("Temps Consultant", f"{trf['heures_mois']} h / mois")
-        m3.metric("Mise en Route (Unique)", f"{trf['frais_demarrage']:,.0f} F".replace(",", " "))
-        m4.metric("Forfait Mensuel HT", f"{trf['forfait_mensuel']:,.0f} F".replace(",", " "), trf["pack"])
+        if "consult_p6_res" in st.session_state:
+            res = st.session_state["consult_p6_res"]
+            inf, trf, rap = res["infos"], res["tarif"], res["rapport"]
+            st.divider()
+            m1, m2, m3, m4 = st.columns(4)
+            m1.metric("Score Complexité", f"{trf['score']} / 100", f"{trf['pieces_retenues']} pièces retenues")
+            m2.metric("Temps Consultant", f"{trf['heures_mois']} h / mois")
+            m3.metric("Mise en Route (Unique)", f"{trf['frais_demarrage']:,.0f} F".replace(",", " "))
+            m4.metric("Forfait Mensuel HT", f"{trf['forfait_mensuel']:,.0f} F".replace(",", " "), trf["pack"])
 
-        st.markdown(rap)
+            st.markdown(rap)
+            st.divider()
+            b_pdf, b_cli = st.columns(2)
+            with b_pdf:
+                pdf_bytes = generer_pdf_ordonnance(inf, trf, rap)
+                st.download_button(
+                    "📄 Télécharger l'Ordonnance Financière & Devis (PDF)",
+                    data=pdf_bytes,
+                    file_name=f"Ordonnance_AKSION_{inf['nom'].replace(' ', '_')}.pdf",
+                    mime="application/pdf",
+                    type="primary",
+                    use_container_width=True
+                )
+            with b_cli:
+                if st.button("✅ Le client accepte : Ouvrir sa Fiche Dossier", type="primary", use_container_width=True):
+                    cle_nv = f"{inf['nom'][:25]} (2026)"
+                    if "sauvegarder_session_dans_dossier" in ctx:
+                        ctx["sauvegarder_session_dans_dossier"](st.session_state["dossier_actif_cle"])
+                    st.session_state["dossiers_clients"][cle_nv] = {
+                        "raison_sociale": inf["nom"],
+                        "secteur": inf["secteur"],
+                        "pays": inf["pays"],
+                        "identifiant_fiscal": "",
+                        "rccm": "",
+                        "adresse": f"Dirigeant : {inf['dirigeant']} | Tél : {inf['telephone']}",
+                        "regime_depart": "Démarrage à zéro (Transition Informel -> Formel)" if "Informel" in inf["statut"] else "Reprise de comptabilité en cours d'exercice",
+                        "exercice": "2026",
+                        "honoraires_mensuels": trf["forfait_mensuel"],
+                        "frais_demarrage": trf["frais_demarrage"],
+                        "data": ctx["init_etat_dossier_vide"]()
+                    }
+                    st.session_state["dossier_actif_cle"] = cle_nv
+                    ctx["charger_dossier_dans_session"](cle_nv)
+                    dt_jour = datetime.now().strftime("%d/%m/%Y")
+                    tot_hon_m1 = float(trf["frais_demarrage"] + trf["forfait_mensuel"])
+                    if "enregistrer_operation_comptable" in ctx and "creer_titre_ouvert" in ctx:
+                        ctx["enregistrer_operation_comptable"]([
+                            {"Date": dt_jour, "Journal": "AC", "Piece": "HON-AKSION-01", "Compte": "632400", "Libelle": f"Honoraires AKSION FINEX ({trf['pack']} + Démarrage)", "Debit": tot_hon_m1, "Credit": 0.0},
+                            {"Date": dt_jour, "Journal": "AC", "Piece": "HON-AKSION-01", "Compte": "401000", "Libelle": "Fournisseur Cabinet AKSION FINEX", "Debit": 0.0, "Credit": tot_hon_m1}
+                        ], "Engagement Honoraires AKSION FINEX")
+                        ctx["creer_titre_ouvert"]("Fournisseur (401)", "HON-AKSION-01", "Cabinet AKSION FINEX", dt_jour, 15, tot_hon_m1)
+                    ctx["sauvegarder_session_dans_dossier"](cle_nv)
+                    st.success(f"🎉 Dossier '{cle_nv}' créé, activé et honoraires de {tot_hon_m1:,.0f} F CFA enregistrés !".replace(",", " "))
+                    st.rerun()
+
+    with tab_portefeuille:
+        st.subheader("📊 Tableau de Bord du Portefeuille Clients & Revenus AKSION FINEX")
+        plaq_bytes = generer_plaquette_cabinet_pdf()
+        st.download_button(
+            "📘 Télécharger la Plaquette Officielle de Présentation AKSION FINEX (PDF Complet 2 Pages)",
+            data=plaq_bytes,
+            file_name="Plaquette_Presentation_AKSION_FINEX.pdf",
+            mime="application/pdf",
+            type="primary",
+            use_container_width=True
+        )
         st.divider()
-        b_pdf, b_cli = st.columns(2)
-        with b_pdf:
-            pdf_bytes = generer_pdf_ordonnance(inf, trf, rap)
-            st.download_button(
-                "📄 Télécharger l'Ordonnance Financière & Devis (PDF)",
-                data=pdf_bytes,
-                file_name=f"Ordonnance_AKSION_{inf['nom'].replace(' ', '_')}.pdf",
-                mime="application/pdf",
-                type="primary",
-                use_container_width=True
-            )
-        with b_cli:
-            if st.button("✅ Le client accepte : Ouvrir sa Fiche Dossier", type="primary", use_container_width=True):
-                cle_nv = f"{inf['nom'][:25]} (2026)"
-                if "sauvegarder_session_dans_dossier" in ctx:
-                    ctx["sauvegarder_session_dans_dossier"](st.session_state["dossier_actif_cle"])
-                st.session_state["dossiers_clients"][cle_nv] = {
-                    "raison_sociale": inf["nom"],
-                    "secteur": inf["secteur"],
-                    "pays": inf["pays"],
-                    "identifiant_fiscal": "",
-                    "rccm": "",
-                    "adresse": f"Dirigeant : {inf['dirigeant']} | Tél : {inf['telephone']}",
-                    "regime_depart": "Démarrage à zéro (Transition Informel -> Formel)" if "Informel" in inf["statut"] else "Reprise de comptabilité en cours d'exercice",
-                    "exercice": "2026",
-                    "honoraires_mensuels": trf["forfait_mensuel"],
-                    "frais_demarrage": trf["frais_demarrage"],
-                    "data": ctx["init_etat_dossier_vide"]()
-                }
-                st.session_state["dossier_actif_cle"] = cle_nv
-                ctx["charger_dossier_dans_session"](cle_nv)
-                dt_jour = datetime.now().strftime("%d/%m/%Y")
-                tot_hon_m1 = float(trf["frais_demarrage"] + trf["forfait_mensuel"])
-                if "enregistrer_operation_comptable" in ctx and "creer_titre_ouvert" in ctx:
-                    ctx["enregistrer_operation_comptable"]([
-                        {"Date": dt_jour, "Journal": "AC", "Piece": "HON-AKSION-01", "Compte": "632400", "Libelle": f"Honoraires AKSION FINEX ({trf['pack']} + Démarrage)", "Debit": tot_hon_m1, "Credit": 0.0},
-                        {"Date": dt_jour, "Journal": "AC", "Piece": "HON-AKSION-01", "Compte": "401000", "Libelle": "Fournisseur Cabinet AKSION FINEX", "Debit": 0.0, "Credit": tot_hon_m1}
-                    ], "Engagement Honoraires AKSION FINEX")
-                    ctx["creer_titre_ouvert"]("Fournisseur (401)", "HON-AKSION-01", "Cabinet AKSION FINEX", dt_jour, 15, tot_hon_m1)
-                ctx["sauvegarder_session_dans_dossier"](cle_nv)
-                st.success(f"🎉 Dossier '{cle_nv}' créé, activé et honoraires de {tot_hon_m1:,.0f} F CFA enregistrés !".replace(",", " "))
-                st.rerun()
+
+        dossiers = st.session_state.get("dossiers_clients", {})
+        lignes_pf = []
+        for cle_d, d_info in dossiers.items():
+            jc_d = d_info.get("data", {}).get("journal_central", pd.DataFrame())
+            nb_ecritures = len(jc_d) if isinstance(jc_d, pd.DataFrame) else 0
+            hon_m = float(d_info.get("honoraires_mensuels", 0.0))
+            frais_d = float(d_info.get("frais_demarrage", 0.0))
+            lignes_pf.append({
+                "Dossier": cle_d,
+                "Raison Sociale": d_info.get("raison_sociale", ""),
+                "Secteur": d_info.get("secteur", ""),
+                "Juridiction": d_info.get("pays", "").split("(")[0].strip(),
+                "Contact / Adresse": d_info.get("adresse", ""),
+                "Démarrage (F CFA)": frais_d,
+                "Forfait Mensuel (F CFA)": hon_m,
+                "CA Annuel Projeté (F CFA)": hon_m * 12,
+                "Écritures Saisies": nb_ecritures
+            })
+
+        df_pf = pd.DataFrame(lignes_pf)
+        nb_clients = len(df_pf)
+        mrr_tot = float(df_pf["Forfait Mensuel (F CFA)"].sum()) if not df_pf.empty else 0.0
+        arr_tot = mrr_tot * 12
+        dem_tot = float(df_pf["Démarrage (F CFA)"].sum()) if not df_pf.empty else 0.0
+
+        k1, k2, k3, k4 = st.columns(4)
+        k1.metric("Portefeuille Clients Actifs", f"{nb_clients} dossier(s)")
+        k2.metric("Revenu Mensuel Récurrent (MRR)", f"{mrr_tot:,.0f} F".replace(",", " "))
+        k3.metric("CA Annuel Projeté (ARR)", f"{arr_tot:,.0f} F".replace(",", " "))
+        k4.metric("Honoraires Démarrage Cumulés", f"{dem_tot:,.0f} F".replace(",", " "))
+
+        st.dataframe(df_pf, use_container_width=True)
+        if not df_pf.empty and mrr_tot > 0:
+            st.bar_chart(df_pf.set_index("Raison Sociale")[["Forfait Mensuel (F CFA)", "Démarrage (F CFA)"]])
