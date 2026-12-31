@@ -320,7 +320,6 @@ def calculer_tarification_aksion(statut, pieces, salaries, comptes, retards, bes
         "libelle_demarrage": libelle_demarrage,
         "pieces_retenues": pieces_reelles
     }
-
 def generer_plaquette_cabinet_pdf():
     pdf = OrdonnancePDF()
     pdf.alias_nb_pages()
@@ -333,7 +332,7 @@ def generer_plaquette_cabinet_pdf():
     pdf.set_xy(14, 41)
     pdf.set_font("Helvetica", "B", 12)
     pdf.set_text_color(15, 37, 55)
-    pdf.cell(182, 6, "PLAQUETTE DE PRESENTATION & OFFRE DE SERVICES", ln=True)
+    pdf.cell(182, 6, "BROCHURE DE PRESENTATION & OFFRE DE SERVICES", ln=True)
     pdf.set_x(14)
     pdf.set_font("Helvetica", "", 9.5)
     pdf.set_text_color(40, 40, 40)
@@ -387,25 +386,38 @@ def generer_plaquette_cabinet_pdf():
     pdf.set_fill_color(15, 37, 55)
     pdf.set_text_color(255, 255, 255)
     pdf.set_font("Helvetica", "B", 9)
-    pdf.cell(42, 8, "Formule", border=1, fill=True)
+    pdf.cell(38, 8, "Formule", border=1, fill=True)
     pdf.cell(48, 8, "Cible Ideale", border=1, fill=True)
-    pdf.cell(62, 8, "Prestations Incluses", border=1, fill=True)
-    pdf.cell(38, 8, "Tarif Mensuel HT", border=1, align="R", fill=True, ln=True)
+    pdf.cell(68, 8, "Prestations Incluses", border=1, fill=True)
+    pdf.cell(36, 8, "Tarif Mensuel HT", border=1, align="R", fill=True, ln=True)
 
     offres = [
-        ("PACK ESSENTIEL", "TPE, GIE, Commercants en demarrage", "Tenue mensuelle, suivi caisse & Wave/OM, declarations de base", "Des 50 000 F CFA"),
-        ("PACK CROISSANCE", "PME, Negoce, Prestataires, Services", "Compta SYSCOHADA, rapprochement bancaire, paie & e-Tax/DSN", "Des 100 000 F CFA"),
-        ("PACK PILOTAGE DAF", "PME en croissance, BTP, Multi-flux", "Audit croise mensuel, budget tresorerie 90j & reporting dirigeant", "Des 200 000 F CFA")
+        ("PACK ESSENTIEL", "TPE, GIE & Commercants\nen phase de demarrage", "Tenue mensuelle, suivi caisse &\nWave/OM, declarations de base", "Des 50 000 F CFA"),
+        ("PACK CROISSANCE", "PME, Negoce, Prestataires\net Societes de services", "Compta SYSCOHADA, rapprochement\nbancaire, paie & e-Tax / DSN", "Des 100 000 F CFA"),
+        ("PACK PILOTAGE DAF", "PME en forte croissance,\nBTP & Multi-comptes", "Audit croise mensuel, budget\ntresorerie 90j & conseil dirigeant", "Des 200 000 F CFA")
     ]
     pdf.set_text_color(25, 25, 25)
-    pdf.set_font("Helvetica", "", 8.5)
     for f_nom, f_cible, f_prest, f_prix in offres:
-        pdf.cell(42, 9, nettoyer_texte_pdf(f_nom), border=1)
-        pdf.cell(48, 9, nettoyer_texte_pdf(f_cible)[:30], border=1)
-        pdf.cell(62, 9, nettoyer_texte_pdf(f_prest)[:40], border=1)
+        y_deb = pdf.get_y()
         pdf.set_font("Helvetica", "B", 8.5)
-        pdf.cell(38, 9, nettoyer_texte_pdf(f_prix), border=1, align="R", ln=True)
-        pdf.set_font("Helvetica", "", 8.5)
+        pdf.rect(10, y_deb, 38, 12)
+        pdf.set_xy(11, y_deb + 3.5)
+        pdf.cell(36, 5, nettoyer_texte_pdf(f_nom))
+
+        pdf.set_font("Helvetica", "", 8.2)
+        pdf.rect(48, y_deb, 48, 12)
+        pdf.set_xy(49, y_deb + 1.5)
+        pdf.multi_cell(46, 4.3, nettoyer_texte_pdf(f_cible))
+
+        pdf.rect(96, y_deb, 68, 12)
+        pdf.set_xy(97, y_deb + 1.5)
+        pdf.multi_cell(66, 4.3, nettoyer_texte_pdf(f_prest))
+
+        pdf.set_font("Helvetica", "B", 8.5)
+        pdf.rect(164, y_deb, 36, 12)
+        pdf.set_xy(164, y_deb + 3.5)
+        pdf.cell(35, 5, nettoyer_texte_pdf(f_prix), align="R")
+        pdf.set_y(y_deb + 12)
 
     pdf.ln(6)
     pdf.set_font("Helvetica", "B", 11)
@@ -637,9 +649,9 @@ def afficher(ctx):
         st.subheader("📊 Tableau de Bord du Portefeuille Clients & Revenus AKSION FINEX")
         plaq_bytes = generer_plaquette_cabinet_pdf()
         st.download_button(
-            "📘 Télécharger la Plaquette Officielle de Présentation AKSION FINEX (PDF Complet 2 Pages)",
+            "📘 Télécharger la Brochure Officielle de Présentation AKSION FINEX (PDF 2 Pages)",
             data=plaq_bytes,
-            file_name="Plaquette_Presentation_AKSION_FINEX.pdf",
+            file_name="Brochure_Presentation_AKSION_FINEX.pdf",
             mime="application/pdf",
             type="primary",
             use_container_width=True
