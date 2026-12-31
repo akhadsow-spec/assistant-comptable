@@ -1,0 +1,5 @@
+.streamlit/secrets.toml
+aksion_finex_db.json
+backups_aksion/
+__pycache__/
+*.pyc

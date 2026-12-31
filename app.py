@@ -1,7 +1,10 @@
 import streamlit as st
 import pandas as pd
 import io
+import os
 import re
+import json
+import shutil
 import pdfplumber
 from datetime import datetime, timedelta
 from PIL import Image
@@ -17,6 +20,8 @@ import pole3_finances
 import pole4_rh_fiscal
 import pole5_direction_ia
 import pole6_consultation_ia
+
+FICHIER_DB_LOCAL = "aksion_finex_db.json"
 
 st.set_page_config(
     page_title="AKSION FINEX — Audit, Finance & Conseil SYSCOHADA",
@@ -109,22 +114,69 @@ def init_etat_dossier_vide():
         "mises_a_jour_validees": ["MAJ-2026-01", "MAJ-2026-02", "MAJ-2026-03"]
     }
 
-if "dossiers_clients" not in st.session_state:
-    st.session_state["dossiers_clients"] = {
-        "AKSION FINEX — Dossier Démo PME": {
-            "raison_sociale": "AKSION FINEX ADVISORY",
-            "secteur": "Cabinet de Conseil / Profession Libérale",
-            "pays": "Sénégal (SN - OHADA / CGI / IPRES-CSS)",
-            "identifiant_fiscal": "",
-            "rccm": "",
-            "adresse": "Dakar, Sénégal",
-            "regime_depart": "Démarrage à zéro (Transition Informel -> Formel)",
-            "exercice": "2026",
-            "data": init_etat_dossier_vide()
+def serialiser_dossiers():
+    export = {}
+    for cle, d in st.session_state["dossiers_clients"].items():
+        data_d = d.get("data", {})
+        export[cle] = {
+            **{k: v for k, v in d.items() if k != "data"},
+            "data": {
+                "journal_central": data_d["journal_central"].to_dict(orient="records") if isinstance(data_d.get("journal_central"), pd.DataFrame) else [],
+                "titres_ouverts": data_d["titres_ouverts"].to_dict(orient="records") if isinstance(data_d.get("titres_ouverts"), pd.DataFrame) else [],
+                "liste_banques_caisses": data_d.get("liste_banques_caisses", []),
+                "soldes_initiaux_treso": data_d.get("soldes_initiaux_treso", {}),
+                "mises_a_jour_validees": data_d.get("mises_a_jour_validees", [])
+            }
         }
-    }
-if "dossier_actif_cle" not in st.session_state:
-    st.session_state["dossier_actif_cle"] = "AKSION FINEX — Dossier Démo PME"
+    return json.dumps(export, ensure_ascii=False, indent=2)
+
+def charger_dossiers_depuis_json(contenu_json):
+    raw = json.loads(contenu_json)
+    restored = {}
+    for cle, d in raw.items():
+        dd = d.get("data", {})
+        jc = pd.DataFrame(dd.get("journal_central", []))
+        if jc.empty:
+            jc = pd.DataFrame(columns=COLONNES_JOURNAL_CENTRAL)
+        to = pd.DataFrame(dd.get("titres_ouverts", []))
+        if to.empty:
+            to = pd.DataFrame(columns=["Type", "Piece", "Tiers", "Date_Emission", "Echeance", "Montant_TTC", "Regle", "Reste_A_Payer", "Statut"])
+        restored[cle] = {
+            **{k: v for k, v in d.items() if k != "data"},
+            "data": {
+                "journal_central": jc,
+                "titres_ouverts": to,
+                "liste_banques_caisses": dd.get("liste_banques_caisses", init_etat_dossier_vide()["liste_banques_caisses"]),
+                "soldes_initiaux_treso": dd.get("soldes_initiaux_treso", init_etat_dossier_vide()["soldes_initiaux_treso"]),
+                "mises_a_jour_validees": dd.get("mises_a_jour_validees", ["MAJ-2026-01"])
+            }
+        }
+    return restored
+
+if "dossiers_clients" not in st.session_state:
+    if os.path.exists(FICHIER_DB_LOCAL):
+        try:
+            with open(FICHIER_DB_LOCAL, "r", encoding="utf-8") as f_db:
+                st.session_state["dossiers_clients"] = charger_dossiers_depuis_json(f_db.read())
+        except Exception:
+            st.session_state["dossiers_clients"] = {}
+    if not st.session_state.get("dossiers_clients"):
+        st.session_state["dossiers_clients"] = {
+            "AKSION FINEX — Dossier Démo PME": {
+                "raison_sociale": "AKSION FINEX ADVISORY",
+                "secteur": "Cabinet de Conseil / Profession Libérale",
+                "pays": "Sénégal (SN - OHADA / CGI / IPRES-CSS)",
+                "identifiant_fiscal": "",
+                "rccm": "",
+                "adresse": "Dakar, Sénégal",
+                "regime_depart": "Démarrage à zéro (Transition Informel -> Formel)",
+                "exercice": "2026",
+                "data": init_etat_dossier_vide()
+            }
+        }
+
+if "dossier_actif_cle" not in st.session_state or st.session_state["dossier_actif_cle"] not in st.session_state["dossiers_clients"]:
+    st.session_state["dossier_actif_cle"] = list(st.session_state["dossiers_clients"].keys())[0]
 
 def charger_dossier_dans_session(cle_dossier):
     d = st.session_state["dossiers_clients"][cle_dossier]["data"]
@@ -147,6 +199,11 @@ def sauvegarder_session_dans_dossier(cle_dossier):
             "soldes_initiaux_treso": st.session_state["soldes_initiaux_treso"],
             "mises_a_jour_validees": st.session_state["mises_a_jour_validees"]
         }
+        try:
+            with open(FICHIER_DB_LOCAL, "w", encoding="utf-8") as f_out:
+                f_out.write(serialiser_dossiers())
+        except Exception:
+            pass
 
 if "journal_central" not in st.session_state:
     charger_dossier_dans_session(st.session_state["dossier_actif_cle"])
@@ -196,7 +253,6 @@ def nettoyer_texte_pdf(texte):
     for k, v in remplacements.items():
         s = s.replace(k, v)
     return s.encode("latin-1", "replace").decode("latin-1")
-
 def detecter_identite_document(texte_brut, nom_fichier=""):
     if not texte_brut:
         return
@@ -237,7 +293,6 @@ def detecter_identite_document(texte_brut, nom_fichier=""):
                 "source": nom_fichier
             }
 
-
 def trouver_index_colonne(colonnes, mots_cles, defaut=0):
     for i, col in enumerate(colonnes):
         c_low = str(col).lower().strip()
@@ -245,7 +300,6 @@ def trouver_index_colonne(colonnes, mots_cles, defaut=0):
             if mc in c_low:
                 return i
     return min(defaut, max(0, len(colonnes) - 1))
-
 
 def convertir_date_propre(val):
     if pd.isna(val):
@@ -259,7 +313,6 @@ def convertir_date_propre(val):
         except Exception:
             pass
     return s
-
 
 def extraire_solde_automatique(df, col_deb, col_cred):
     solde_trouve = None
@@ -319,7 +372,6 @@ def parser_texte_en_dataframe(texte_brut):
         return pd.DataFrame(records)
     return pd.DataFrame({"Texte_Brut": lignes})
 
-
 def lire_un_fichier(fichier):
     nom = fichier.name.lower()
     try:
@@ -370,7 +422,6 @@ def lire_un_fichier(fichier):
         st.error(f"Erreur de lecture du fichier {fichier.name} : {e}")
     return pd.DataFrame()
 
-
 def lire_plusieurs_fichiers(liste_fichiers):
     if not liste_fichiers:
         return pd.DataFrame()
@@ -383,7 +434,6 @@ def lire_plusieurs_fichiers(liste_fichiers):
     if not dfs:
         return pd.DataFrame()
     return pd.concat(dfs, ignore_index=True)
-
 
 def attribuer_chrono_classement(journal_code):
     j_up = str(journal_code or "OD").strip().upper()
@@ -403,7 +453,6 @@ def attribuer_chrono_classement(journal_code):
     prochain = (max(nums) + 1) if nums else 1
     return f"{base}/{prochain:03d}"
 
-
 def enregistrer_operation_comptable(lignes_ecritures, mode_treso="Non précisé"):
     if not lignes_ecritures:
         return ""
@@ -415,8 +464,8 @@ def enregistrer_operation_comptable(lignes_ecritures, mode_treso="Non précisé"
             l["Chrono_Classement"] = chrono
     df_new = pd.DataFrame(lignes_ecritures)
     st.session_state["journal_central"] = pd.concat([st.session_state["journal_central"], df_new], ignore_index=True)
+    sauvegarder_session_dans_dossier(st.session_state["dossier_actif_cle"])
     return chrono
-
 
 def creer_titre_ouvert(type_t, piece, tiers, date_em, delai_jours, montant_ttc):
     try:
@@ -431,6 +480,7 @@ def creer_titre_ouvert(type_t, piece, tiers, date_em, delai_jours, montant_ttc):
         "Reste_A_Payer": float(montant_ttc), "Statut": "À payer / À encaisser"
     }])
     st.session_state["titres_ouverts"] = pd.concat([st.session_state["titres_ouverts"], new_t], ignore_index=True)
+    sauvegarder_session_dans_dossier(st.session_state["dossier_actif_cle"])
 
 with st.sidebar:
     try:
@@ -536,9 +586,9 @@ with st.sidebar:
                         "regime_depart": nv_regime,
                         "exercice": nv_exo.strip()
                     })
+                sauvegarder_session_dans_dossier(st.session_state["dossier_actif_cle"])
                 st.success("✅ Fiche client enregistrée !")
                 st.rerun()
-
     st.divider()
     pole_choisi = st.radio(
         "🧭 NAVIGATION PAR PÔLE MÉTIER :",
@@ -556,6 +606,34 @@ with st.sidebar:
     st.caption(f"📁 **Dossier :** {dos_actif['raison_sociale']}")
     st.caption(f"🆔 **NINEA/NCC :** {dos_actif.get('identifiant_fiscal') or 'Non renseigné'}")
     st.caption(f"🏛️ **RCCM :** {dos_actif.get('rccm') or 'Non renseigné'}")
+
+    st.divider()
+    with st.expander("🛡️ Sécurité, Sauvegarde & Santé PC", expanded=False):
+        try:
+            total_d, used_d, free_d = shutil.disk_usage(".")
+            pct_libre = round((free_d / total_d) * 100, 1)
+            st.caption(f"💽 **Disque libre :** {free_d // (1024**3)} Go ({pct_libre} %)")
+            if pct_libre < 10:
+                st.error("⚠️ Espace disque critique (< 10 %) : risque de ralentissement ou panne !")
+        except Exception:
+            pass
+
+        st.download_button(
+            "💾 Télécharger Sauvegarde Complète (.json)",
+            data=serialiser_dossiers().encode("utf-8"),
+            file_name=f"AKSION_FINEX_Backup_{datetime.now().strftime('%Y%m%d_%H%M')}.json",
+            mime="application/json",
+            use_container_width=True
+        )
+        f_rest = st.file_uploader("♻️ Restaurer une sauvegarde (.json)", type=["json"], key="up_restore_db")
+        if f_rest is not None:
+            if st.button("✅ Confirmer la restauration", type="primary", use_container_width=True):
+                st.session_state["dossiers_clients"] = charger_dossiers_depuis_json(f_rest.getvalue().decode("utf-8"))
+                st.session_state["dossier_actif_cle"] = list(st.session_state["dossiers_clients"].keys())[0]
+                charger_dossier_dans_session(st.session_state["dossier_actif_cle"])
+                sauvegarder_session_dans_dossier(st.session_state["dossier_actif_cle"])
+                st.success("✅ Base complète restaurée !")
+                st.rerun()
 
 col_hdr_logo, col_hdr_txt = st.columns([1, 5])
 with col_hdr_logo:
