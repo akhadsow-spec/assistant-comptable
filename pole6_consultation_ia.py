@@ -37,7 +37,7 @@ class OrdonnancePDF(FPDF):
         self.set_x(38)
         self.set_font("Helvetica", "", 8.5)
         self.set_text_color(255, 255, 255)
-        self.cell(0, 5, "AUDIT  |  FINANCE  |  CONSEIL  |  ASSISTANCE COMPTABLE SYSCOHADA", ln=True)
+        self.cell(0, 5, "AUDIT  |  FINANCE  |  CONSEIL  |  DIRECTION ADMINISTRATIVE & FINANCIERE", ln=True)
         self.set_x(38)
         self.set_font("Helvetica", "I", 8)
         self.set_text_color(212, 172, 13)
@@ -246,15 +246,77 @@ def generer_pdf_ordonnance(infos_client, tarification, rapport_ia):
             texte_normal = ligne_clean.replace("**", "")
             pdf.multi_cell(190, 5, texte_normal)
 
-    pdf.ln(8)
+    pdf.ln(4)
     pdf.set_font("Helvetica", "B", 9.5)
     pdf.set_text_color(15, 37, 55)
     pdf.cell(95, 6, "Bon pour accord - Le Client :", ln=False)
     pdf.cell(95, 6, "Le Cabinet AKSION FINEX :", ln=True)
     pdf.set_font("Helvetica", "I", 8.5)
     pdf.set_text_color(90, 90, 90)
-    pdf.cell(95, 14, "(Signature et cachet)", ln=False)
-    pdf.cell(95, 14, "Direction Conseil & Audit", ln=True)
+    pdf.cell(95, 12, "(Signature et cachet)", ln=False)
+    pdf.cell(95, 12, "Direction Conseil & Audit", ln=True)
+
+    return bytes(pdf.output())
+
+def generer_contrat_mission_pdf(infos_client, tarification):
+    pdf = OrdonnancePDF()
+    pdf.alias_nb_pages()
+    pdf.add_page()
+    pdf.set_auto_page_break(auto=True, margin=18)
+
+    pdf.set_fill_color(244, 246, 249)
+    pdf.set_draw_color(15, 37, 55)
+    pdf.rect(10, 38, 190, 22, "FD")
+    pdf.set_xy(14, 41)
+    pdf.set_font("Helvetica", "B", 11.5)
+    pdf.set_text_color(15, 37, 55)
+    pdf.cell(182, 6, "CONTRAT-CADRE D'ASSISTANCE ADMINISTRATIVE, FINANCIERE & DE CONSEIL", ln=True)
+    pdf.set_x(14)
+    pdf.set_font("Helvetica", "", 9)
+    pdf.set_text_color(35, 35, 35)
+    pdf.cell(182, 5.5, nettoyer_texte_pdf(f"Entre : Le Cabinet AKSION FINEX (Dakar, Senegal)  ET  Le Client : {infos_client['nom'].upper()} (Dirigeant : {infos_client['dirigeant']})"), ln=True)
+    pdf.set_x(14)
+    pdf.cell(182, 5.5, nettoyer_texte_pdf(f"Formule retenue : {tarification['pack']} | Honoraires mensuels HT : {tarification['forfait_mensuel']:,.0f} F CFA | Mise en route : {tarification['frais_demarrage']:,.0f} F CFA".replace(",", " ")), ln=True)
+
+    pdf.ln(6)
+    articles = [
+        ("ARTICLE 1 - OBJET ET PERIMETRE DE LA MISSION",
+         "Le Client confie au Cabinet AKSION FINEX, qui accepte, une mission d'assistance administrative, financiere, de tenue materielle des comptes selon le referentiel SYSCOHADA Revise, de gestion de tresorerie, de preparation des declarations fiscales/sociales et de conseil en pilotage d'entreprise. Les missions sont executees dans le strict respect des dispositions legales OHADA et nationales en vigueur."),
+        ("ARTICLE 2 - OBLIGATIONS DU CLIENT & SINCERITE DES PIECES",
+         "Le Client s'engage a transmettre au Cabinet l'integralite de ses pieces justificatives (factures, releves bancaires, releves Wave/Orange Money, contrats, etats de paie) au plus tard le 5 de chaque mois. Le Client demeure seul responsable de l'exactitude, de l'authenticite et de la sincerite des documents transmis. Le Cabinet est tenu a une obligation de moyens."),
+        ("ARTICLE 3 - SECRET PROFESSIONNEL & PROPRIETE INTELLECTUELLE",
+         "Les Parties s'engagent a observer le secret professionnel le plus absolu concernant l'ensemble des informations financieres, commerciales, fiscales et strategiques echangees pendant toute la duree du contrat et pendant cinq (5) ans apres son expiration. Les outils logiciels, matrices d'analyse et modeles deployes par AKSION FINEX demeurent sa propriete intellectuelle exclusive."),
+        ("ARTICLE 4 - HONORAIRES & REGLEMENT AMIABLE GRADUE (SOUPLESSE & PROTECTION OHADA)",
+         "Les frais de mise en route sont payables a la signature. Les honoraires mensuels sont payables d'avance le 1er jour de chaque mois. Conscient des realites economiques des entreprises, le Cabinet applique une procedure de recouvrement amiable graduee avant toute sanction :\n"
+         "1) J+1 a J+5 de retard : Premier appel telephonique courtois de suivi (sans aucune penalite).\n"
+         "2) J+6 a J+10 (espace de 5 jours) : Second appel telephonique de conciliation avec possibilite de convenir par ecrit d'un echeancier amiable adapte.\n"
+         "3) J+11 a J+20 : Envoi d'une lettre de relance amiable accordant un delai de grace ultime de dix (10) jours.\n"
+         "4) J+21 a J+30 : Suspension conservatoire des prestations et exercice du droit de retention legal sur les travaux en cours jusqu'a regularisation.\n"
+         "5) Au-dela de J+30 sans accord : Application de plein droit d'interets moratoires calcules prorata temporis au taux directeur BCEAO majore de 5 points (plancher 12 % l'an : Montant TTC x Taux x Jours / 365), d'une indemnite forfaitaire de recouvrement de 15 % (minimum 50 000 F CFA) et recouvrement par voie d'Injonction de Payer conformement a l'Acte Uniforme OHADA (AUPSRVE)."),
+        ("ARTICLE 5 - DUREE, RESILIATION & JURIDICTION COMPETENTE",
+         "Le present contrat est conclu pour une duree d'un (1) an renouvelable par tacite reconduction, resiliation possible par chacune des Parties moyennant un preavis ecrit de trente (30) jours et le reglement integral des honoraires echus. Tout litige non resolu a l'amiable sera soumis aux Tribunaux competents de Dakar (Senegal).")
+    ]
+
+    for titre_art, corps_art in articles:
+        pdf.set_x(10)
+        pdf.set_font("Helvetica", "B", 9.8)
+        pdf.set_text_color(15, 37, 55)
+        pdf.multi_cell(190, 5.5, nettoyer_texte_pdf(titre_art))
+        pdf.set_x(10)
+        pdf.set_font("Helvetica", "", 8.8)
+        pdf.set_text_color(30, 30, 30)
+        pdf.multi_cell(190, 4.6, nettoyer_texte_pdf(corps_art))
+        pdf.ln(2.2)
+
+    pdf.ln(3)
+    pdf.set_font("Helvetica", "B", 9.5)
+    pdf.set_text_color(15, 37, 55)
+    pdf.cell(95, 6, "Pour le Client (Lu et approuve - Bon pour accord) :", ln=False)
+    pdf.cell(95, 6, "Pour le Cabinet AKSION FINEX :", ln=True)
+    pdf.set_font("Helvetica", "I", 8.5)
+    pdf.set_text_color(90, 90, 90)
+    pdf.cell(95, 14, "(Signature, nom et cachet commercial)", ln=False)
+    pdf.cell(95, 14, "La Direction Generale", ln=True)
 
     return bytes(pdf.output())
 
@@ -320,6 +382,7 @@ def calculer_tarification_aksion(statut, pieces, salaries, comptes, retards, bes
         "libelle_demarrage": libelle_demarrage,
         "pieces_retenues": pieces_reelles
     }
+
 def generer_plaquette_cabinet_pdf():
     pdf = OrdonnancePDF()
     pdf.alias_nb_pages()
@@ -337,7 +400,7 @@ def generer_plaquette_cabinet_pdf():
     pdf.set_font("Helvetica", "", 9.5)
     pdf.set_text_color(40, 40, 40)
     pdf.multi_cell(182, 5, nettoyer_texte_pdf(
-        "AKSION FINEX accompagne les TPE, PME, GIE, commercants et entrepreneurs au Senegal et dans l'espace OHADA pour securiser leur tresorerie, assurer leur conformite fiscale/sociale et structurer leur croissance."
+        "AKSION FINEX accompagne les TPE, PME, GIE, commercants, grossistes et entrepreneurs au Senegal et dans l'espace OHADA pour securiser leur tresorerie, assurer leur conformite fiscale/sociale et piloter leur croissance."
     ))
 
     pdf.ln(5)
@@ -347,8 +410,8 @@ def generer_plaquette_cabinet_pdf():
     pdf.set_font("Helvetica", "", 9.5)
     pdf.set_text_color(30, 30, 30)
     pdf.multi_cell(190, 5.2, nettoyer_texte_pdf(
-        "De nombreux entrepreneurs perdent de l'argent chaque mois faute de visibilite sur leurs marges reelles, subissent des redressements fiscaux (DGID / DGI) ou sociaux (IPRES / CSS / CNPS) ou voient leurs dossiers de credit refuses par les banques. "
-        "Recruter un comptable interne qualifie coute entre 350 000 et 600 000 F CFA/mois hors charges. AKSION FINEX vous offre la puissance d'une direction financiere externalisee et d'une suite digitale SYSCOHADA pour 3 a 5 fois moins cher."
+        "De nombreux entrepreneurs perdent de l'argent chaque mois faute de visibilite sur leurs stocks et marges reelles, subissent des redressements fiscaux (DGID / DGI) ou sociaux (IPRES / CSS / CNPS) ou voient leurs dossiers de credit refuses par les banques. "
+        "AKSION FINEX vous offre une Direction Administrative et Financiere externalisee et une suite digitale SYSCOHADA pour 3 a 5 fois moins cher qu'un service interne."
     ))
 
     pdf.ln(4)
@@ -359,12 +422,12 @@ def generer_plaquette_cabinet_pdf():
     poles_pres = [
         ("POLE A - Formalisation & Transition Informel -> Formel",
          "Creation juridique (SUARL, SARL, EI, GIE), immatriculation RCCM et NINEA, ouverture du bilan initial SYSCOHADA et separation claire entre les finances personnelles du dirigeant et la tresorerie de l'entreprise."),
-        ("POLE B - Tenue Materielle & Assistance Comptable SYSCOHADA",
-         "Collecte digitale de vos pieces (factures, recus, releves bancaires, Wave, Orange Money), saisie chronologique normee, rapprochements bancaires mensuels, suivi des creances clients/fournisseurs et preparation des etats financiers annuels (Bilan, Compte de Resultat, TFT)."),
+        ("POLE B - Tenue Comptable SYSCOHADA & Gestion des Stocks (Gros / Demi-Gros)",
+         "Collecte digitale de vos pieces (factures, releves bancaires, Wave, Orange Money), saisie chronologique normee, rapprochements bancaires, inventaire physique valorise au CMUP et etats financiers annuels."),
         ("POLE C - Gestion Sociale, Paie & Conformite Fiscale (e-Tax / DSN)",
-         "Edition des bulletins de paie conformes, calcul des cotisations sociales (IPRES, CSS, CFCE au Senegal / CNPS, FDFP en Cote d'Ivoire), preparation de vos teledeclarations mensuelles et annuelles (TVA, precomptes, BRS 5%, BNC, impots sur salaires)."),
-        ("POLE D - Pilotage de Tresorerie & Conseil Dirigeant (DAF Externalise)",
-         "Diagnostic clinique anti-fuites de tresorerie, plans de tresorerie previsionnels a 30/60/90 jours, recouvrement amiable et OHADA des impayes, et montage de dossiers de financement bancaire.")
+         "Edition des bulletins de paie conformes, calcul des cotisations sociales (IPRES, CSS, CFCE / CNPS), preparation de vos teledeclarations mensuelles et annuelles (TVA, precomptes, BRS 5%, BNC)."),
+        ("POLE D - Direction Administrative & Financiere (DAF) & Ingenierie Bancaire",
+         "Gouvernance OHADA, pilotage de tresorerie, scoring credit alternatif (Banque + Mobile Money), montage de dossiers de financement bancaire et placement de la tresorerie excedentaire (UEMOA).")
     ]
     for titre_p, desc_p in poles_pres:
         pdf.set_x(10)
@@ -393,8 +456,8 @@ def generer_plaquette_cabinet_pdf():
 
     offres = [
         ("PACK ESSENTIEL", "TPE, GIE & Commercants\nen phase de demarrage", "Tenue mensuelle, suivi caisse &\nWave/OM, declarations de base", "Des 50 000 F CFA"),
-        ("PACK CROISSANCE", "PME, Negoce, Prestataires\net Societes de services", "Compta SYSCOHADA, rapprochement\nbancaire, paie & e-Tax / DSN", "Des 100 000 F CFA"),
-        ("PACK PILOTAGE DAF", "PME en forte croissance,\nBTP & Multi-comptes", "Audit croise mensuel, budget\ntresorerie 90j & conseil dirigeant", "Des 200 000 F CFA")
+        ("PACK CROISSANCE", "PME, Grossistes, Negoce\net Societes de services", "Compta SYSCOHADA, stocks CMUP,\nrapprochement, paie & e-Tax/DSN", "Des 100 000 F CFA"),
+        ("PACK PILOTAGE DAF", "PME en forte croissance,\nBTP & Multi-comptes", "Direction Administrative & Fin.,\ndossiers credit & tresorerie", "Des 200 000 F CFA")
     ]
     pdf.set_text_color(25, 25, 25)
     for f_nom, f_cible, f_prest, f_prix in offres:
@@ -424,7 +487,7 @@ def generer_plaquette_cabinet_pdf():
     pdf.set_text_color(15, 37, 55)
     pdf.cell(0, 7, "4. NOTRE METHODE EN 3 ETAPES & ENGAGEMENTS QUALITE", ln=True)
     etapes_m = [
-        "- Etape 1 - Consultation & Ordonnance Financiere : Analyse de vos pieces reelles, identification des risques fiscaux/sociaux et remise d'un devis transparent calibre sur votre volume reel.",
+        "- Etape 1 - Consultation & Ordonnance Financiere : Analyse de vos pieces reelles, identification des risques fiscaux/sociaux et remise d'un devis calibre sur votre volume reel.",
         "- Etape 2 - Mise en Route & Structuration : Formalisation (RCCM/NINEA) ou reprise de votre historique, ouverture de votre espace dedie et mise en place de la collecte digitale.",
         "- Etape 3 - Pilotage Mensuel & Serenite : Vous nous transmettez vos pieces (meme par photo ou PDF), nous produisons vos comptes, preparons vos declarations et vous livrons vos indicateurs cles.",
         "- Conformite & Deontologie : Nos missions d'assistance administrative, financiere, de tenue materielle et de conseil sont realisees dans le strict respect des dispositions legales OHADA et nationales en vigueur."
@@ -486,27 +549,55 @@ def generer_diagnostic_ia(infos, tarif):
             f"{tarif['pieces_retenues']} pièces/mois, {infos['salaries']} salarié(s), {infos['comptes']} compte(s), situation : {infos['retards']}.{preuve_doc} "
             f"Forfait recommandé : {tarif['pack']} à {tarif['forfait_mensuel']} F CFA/mois + démarrage {tarif['frais_demarrage']} F CFA."
         )
-        rep = client.models.generate_content(model="gemini-2.5-flash", contents=demande)
-        return (rep.text.strip() if rep and rep.text else generer_diagnostic_secours(infos, tarif)), True
+        for mod in ["gemini-2.5-pro", "gemini-2.5-flash", "gemini-2.0-flash"]:
+            try:
+                rep = client.models.generate_content(model=mod, contents=demande)
+                if rep and rep.text and rep.text.strip():
+                    return rep.text.strip(), True
+            except Exception:
+                continue
+        return generer_diagnostic_secours(infos, tarif), False
     except Exception:
         return generer_diagnostic_secours(infos, tarif), False
 
+def generer_courrier_relance_amiable_pdf(client_nom, montant_du, jours_retard, palier_txt):
+    pdf = OrdonnancePDF()
+    pdf.alias_nb_pages()
+    pdf.add_page()
+    pdf.set_font("Helvetica", "B", 11)
+    pdf.set_text_color(15, 37, 55)
+    pdf.cell(0, 7, nettoyer_texte_pdf(f"OBJET : RAPPEL DE REGLEMENT AMIABLE ({palier_txt})"), ln=True)
+    pdf.ln(3)
+    pdf.set_font("Helvetica", "", 10)
+    pdf.set_text_color(30, 30, 30)
+    corps = (
+        f"A l'attention de la Direction Generale de {client_nom},\n\n"
+        f"Nous vous remercions pour la confiance accordee au Cabinet AKSION FINEX dans le cadre de l'accompagnement administratif et financier de votre entreprise.\n\n"
+        f"Sauf erreur ou omission de notre part, notre comptabilite fait apparaitre a ce jour un solde d'honoraires echus de {montant_du:,.0f} F CFA presentant un retard de {jours_retard} jour(s).\n\n"
+        f"Conscients des contraintes de tresorerie que peuvent rencontrer les entreprises, et conformement a notre protocole d'accompagnement amiable (Article 4 de notre Contrat-Cadre), nous vous invitons a regulariser ce montant sous dix (10) jours ou a prendre attache avec notre direction afin de convenir d'un echeancier adapte.\n\n"
+        f"A defaut de regularisation ou d'accord ecrit dans ce delai, nos prestations seront temporairement suspendues et les clauses contractuelles de recouvrement OHADA s'appliqueront de plein droit.\n\n"
+        f"Veuillez agreer, Madame, Monsieur, l'expression de nos salutations distinguees.\n\n"
+        f"La Direction Generale - AKSION FINEX"
+    ).replace(",", " ")
+    pdf.multi_cell(190, 5.5, nettoyer_texte_pdf(corps))
+    return bytes(pdf.output())
+
 def afficher(ctx):
     tab_consult, tab_portefeuille = st.tabs([
-        "🩺 6.1 Consultation Prospect & Ordonnance IA",
-        "📊 6.2 Tableau de Bord Portefeuille Cabinet AKSION FINEX"
+        "🩺 6.1 Consultation Prospect, Ordonnance & Contrat",
+        "📊 6.2 Portefeuille Cabinet & Suivi Rappels Clients"
     ])
 
     with tab_consult:
-        st.subheader("🩺 Consultation Client & Diagnostic Financier Intelligent (AKSION FINEX)")
-        st.caption("Importez les pièces réelles du prospect (Balance, Relevés Banque/Wave/OM, Factures) pour pré-remplir automatiquement la fiche, puis corrigez ou complétez librement avant de lancer le diagnostic.")
+        st.subheader("🩺 Consultation Client, Ordonnance IA & Contrat-Cadre (AKSION FINEX)")
+        st.caption("Importez les pièces réelles du prospect (Balance, Relevés Banque/Wave/OM, Factures) pour pré-remplir automatiquement la fiche, puis générez l'Ordonnance Financière et le Contrat-Cadre.")
 
         st.markdown("**📎 1. Importer les documents réels du prospect (Auto-remplissage instantané) :**")
         up_c1, up_c2 = st.columns(2)
         with up_c1:
             f_bal_p6 = st.file_uploader("Entreprise formelle : Balance / Grand Livre (Excel, CSV, PDF)", type=["xlsx", "xls", "csv", "pdf"], accept_multiple_files=True, key="p6_up_bal")
         with up_c2:
-            f_flx_p6 = st.file_uploader("Informel / PME : Relevés Banque, Wave, OM ou Factures (PDF, Excel, CSV, JPG/PNG)", type=["pdf", "xlsx", "xls", "csv", "jpg", "jpeg", "png", "txt"], accept_multiple_files=True, key="p6_up_flx")
+            f_flx_p6 = st.file_uploader("Informel / Grossiste / PME : Relevés Banque, Wave, OM ou Factures", type=["pdf", "xlsx", "xls", "csv", "jpg", "jpeg", "png", "txt"], accept_multiple_files=True, key="p6_up_flx")
 
         sig_fichiers = tuple((f.name, f.size) for f in (f_bal_p6 or []) + (f_flx_p6 or []))
         if sig_fichiers != st.session_state.get("p6_sig_fichiers", ()):
@@ -558,13 +649,13 @@ def afficher(ctx):
                 besoin_bp = st.checkbox("Inclure un Business Plan / Dossier bancaire", key="p6_bp")
 
             objectif = st.text_input("Objectif prioritaire du dirigeant :", value="Sortir de l'informel, éviter les redressements et structurer la trésorerie", key="p6_obj")
-            btn_diag = st.form_submit_button("🩺 Valider & Générer l'Ordonnance Financière + Devis", type="primary", use_container_width=True)
+            btn_diag = st.form_submit_button("🩺 Valider & Générer l'Ordonnance Financière + Contrat", type="primary", use_container_width=True)
 
         if btn_diag:
             if not nom_ent.strip():
                 st.warning("Veuillez renseigner le nom de l'entreprise ou du projet.")
             else:
-                with st.spinner("Génération de l'Ordonnance Financière AKSION FINEX..."):
+                with st.spinner("Génération de l'Ordonnance Financière & du Contrat-Cadre AKSION FINEX..."):
                     infos = {
                         "nom": nom_ent.strip(),
                         "dirigeant": dirigeant.strip() or "Non précisé",
@@ -602,13 +693,23 @@ def afficher(ctx):
 
             st.markdown(rap)
             st.divider()
-            b_pdf, b_cli = st.columns(2)
+            b_pdf, b_ctr, b_cli = st.columns(3)
             with b_pdf:
                 pdf_bytes = generer_pdf_ordonnance(inf, trf, rap)
                 st.download_button(
-                    "📄 Télécharger l'Ordonnance Financière & Devis (PDF)",
+                    "📄 Télécharger l'Ordonnance & Devis (PDF)",
                     data=pdf_bytes,
                     file_name=f"Ordonnance_AKSION_{inf['nom'].replace(' ', '_')}.pdf",
+                    mime="application/pdf",
+                    type="primary",
+                    use_container_width=True
+                )
+            with b_ctr:
+                ctr_bytes = generer_contrat_mission_pdf(inf, trf)
+                st.download_button(
+                    "⚖️ Télécharger le Contrat-Cadre Blindé (PDF)",
+                    data=ctr_bytes,
+                    file_name=f"Contrat_Cadre_AKSION_{inf['nom'].replace(' ', '_')}.pdf",
                     mime="application/pdf",
                     type="primary",
                     use_container_width=True
@@ -646,7 +747,7 @@ def afficher(ctx):
                     st.rerun()
 
     with tab_portefeuille:
-        st.subheader("📊 Tableau de Bord du Portefeuille Clients & Revenus AKSION FINEX")
+        st.subheader("📊 Tableau de Bord Portefeuille Cabinet & Alertes Recouvrement Gradué")
         plaq_bytes = generer_plaquette_cabinet_pdf()
         st.download_button(
             "📘 Télécharger la Brochure Officielle de Présentation AKSION FINEX (PDF 2 Pages)",
@@ -690,5 +791,46 @@ def afficher(ctx):
         k4.metric("Honoraires Démarrage Cumulés", f"{dem_tot:,.0f} F".replace(",", " "))
 
         st.dataframe(df_pf, use_container_width=True)
-        if not df_pf.empty and mrr_tot > 0:
-            st.bar_chart(df_pf.set_index("Raison Sociale")[["Forfait Mensuel (F CFA)", "Démarrage (F CFA)"]])
+
+        st.divider()
+        st.markdown("### 🔔 Automate de Suivi des Honoraires & Escalade Amiable Graduée (Protocole J+5 / J+10 / OHADA)")
+        st.caption("Suivez l'avancement des relances courtoises pour chaque client en retard et générez le courrier amiable dès que 2 appels espacés de 5 jours ont été passés.")
+        col_r1, col_r2, col_r3 = st.columns(3)
+        with col_r1:
+            cli_rel = st.selectbox("Sélectionner le client à suivre :", list(dossiers.keys()), key="sel_cli_rel6")
+            hon_du_rel = st.number_input("Montant d'honoraires impayés (F CFA) :", min_value=0.0, value=float(dossiers[cli_rel].get("honoraires_mensuels", 100000.0)) or 100000.0, step=10000.0, key="mnt_rel6")
+        with col_r2:
+            j_ret_rel = st.number_input("Nombre de jours de retard :", min_value=0, max_value=180, value=6, step=1, key="jret_rel6")
+            nb_appels_rel = st.selectbox("Appels téléphoniques courtois déjà passés :", [0, 1, 2], index=1, key="app_rel6")
+        with col_r3:
+            if j_ret_rel == 0:
+                st.success("✅ **À jour :** Aucune relance nécessaire.")
+                palier_actuel = "A jour"
+            elif j_ret_rel <= 5 and nb_appels_rel == 0:
+                st.info("📞 **Action Recommandée (Palier 1 — J+1 à J+5) :** Passer le **1er appel téléphonique courtois** (aucune pénalité).")
+                palier_actuel = "Palier 1 - 1er Appel Courtois"
+            elif j_ret_rel <= 10 and nb_appels_rel == 1:
+                st.warning("📞 **Action Recommandée (Palier 2 — Espacé de 5 jours) :** Passer le **2e appel téléphonique** et proposer un échéancier amiable.")
+                palier_actuel = "Palier 2 - 2e Appel & Echeancier"
+            elif nb_appels_rel >= 2 or (11 <= j_ret_rel <= 20):
+                st.warning("✉️ **Action Recommandée (Palier 3) :** Générer et envoyer la **Lettre de Relance Amiable** (délai de grâce 10 jours).")
+                palier_actuel = "Palier 3 - Relance Ecrite Amiable"
+            elif j_ret_rel <= 30:
+                st.error("⏸️ **Action Recommandée (Palier 4) :** Suspension conservatoire des livrables jusqu'à régularisation.")
+                palier_actuel = "Palier 4 - Suspension Conservatoire"
+            else:
+                interets_mor = round(hon_du_rel * 0.12 * (j_ret_rel / 365.0), 0)
+                indem_forf = max(50000.0, round(hon_du_rel * 0.15, 0))
+                st.error(f"⚖️ **Palier 5 (OHADA > 30j) :** Intérêts moratoires (12%/an prorata) = **{interets_mor:,.0f} F** + Indemnité 15% = **{indem_forf:,.0f} F**.".replace(",", " "))
+                palier_actuel = "Palier 5 - Mise en Demeure OHADA"
+
+        if j_ret_rel > 0:
+            pdf_rel = generer_courrier_relance_amiable_pdf(dossiers[cli_rel].get("raison_sociale", cli_rel), hon_du_rel, j_ret_rel, palier_actuel)
+            st.download_button(
+                "✉️ Télécharger le Courrier de Relance Amiable (PDF)",
+                data=pdf_rel,
+                file_name=f"Relance_Amiable_{dossiers[cli_rel].get('raison_sociale', 'Client').replace(' ', '_')}.pdf",
+                mime="application/pdf",
+                type="primary",
+                use_container_width=True
+            )
