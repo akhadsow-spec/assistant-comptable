@@ -6,3 +6,4 @@ fpdf2
 xlrd
 Pillow
 google-genai
+numpy

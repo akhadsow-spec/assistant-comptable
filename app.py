@@ -20,6 +20,7 @@ import pole3_finances
 import pole4_rh_fiscal
 import pole5_direction_ia
 import pole6_consultation_ia
+import pole7_ingenierie_fin
 
 FICHIER_DB_LOCAL = "aksion_finex_db.json"
 
@@ -598,7 +599,8 @@ with st.sidebar:
             "🏦 3. Trésorerie, Banques & Prévisions",
             "👥 4. RH, Paie & Déclarations (e-Tax/DSN)",
             "🤖 5. Direction, Courbes, IA & Veille",
-            "🩺 6. Consultation Client, Devis & IA"
+            "🩺 6. Consultation Client, Devis & IA",
+            "🏦 7. DAF, Banque d'Affaires & Placements"
         ]
     )
 
@@ -680,5 +682,7 @@ elif pole_choisi.startswith("🤖 5."):
     pole5_direction_ia.afficher(contexte)
 elif pole_choisi.startswith("🩺 6."):
     pole6_consultation_ia.afficher(contexte)
+elif pole_choisi.startswith("🏦 7."):
+    pole7_ingenierie_fin.afficher(contexte)
 
 sauvegarder_session_dans_dossier(st.session_state["dossier_actif_cle"])
