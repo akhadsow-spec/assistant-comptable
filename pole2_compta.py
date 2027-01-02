@@ -3,16 +3,77 @@ import pandas as pd
 import io
 import os
 import re
+import json
 from datetime import datetime
 from fpdf import FPDF
-import openpyxl
-from openpyxl.styles import Font, PatternFill
 from PIL import Image
 
 try:
     import pytesseract
 except Exception:
     pytesseract = None
+
+try:
+    from google import genai
+    GENAI_DISPO = True
+except ImportError:
+    GENAI_DISPO = False
+
+CENTRES_FISCAUX_COFI = {
+    "A": "Dakar Plateau 1", "B": "Dakar Plateau 2", "C": "Grand Dakar",
+    "D": "Pikine", "E": "Rufisque", "F": "Thiès",
+    "G": "Centre des Grandes Entreprises (CGE)", "H": "Louga", "J": "Diourbel",
+    "K": "Saint-Louis", "L": "Tambacounda", "M": "Kaolack",
+    "N": "Fatick", "P": "Ziguinchor", "Q": "Kolda",
+    "R": "Parcelles Assainies", "S": "Professions Libérales", "T": "Guédiawaye",
+    "U": "Dakar-Médina", "V": "Dakar Liberté", "W": "Matam",
+    "Z": "Centre des Moyennes Entreprises (CME)"
+}
+
+FORMES_JURIDIQUES_COFI = {
+    "1": "Particulier / Entreprise Individuelle", "2": "SARL", "3": "SA",
+    "4": "Société en Commandite Simple", "5": "Société Commandite par Actions",
+    "6": "GIE", "7": "Société Civile", "8": "Société en Nom Collectif (SNC)",
+    "9": "Association / Coopérative", "0": "Autres formes"
+}
+
+def decoder_cofi_senegal(identifiant_fiscal):
+    s = re.sub(r'\s+', '', str(identifiant_fiscal or "").upper())
+    m = re.search(r'([012][A-Z]\d)$', s)
+    if not m:
+        return {
+            "valide": False, "cofi": "", "regime_code": "",
+            "regime_lib": "COFI non renseigné ou incomplet",
+            "centre_lib": "Non précisé", "forme_lib": "Non précisée",
+            "regle_paiement": "INCONNU", "assujetti_tva": True
+        }
+    cofi = m.group(1)
+    r_code, c_code, f_code = cofi[0], cofi[1], cofi[2]
+    centre_lib = CENTRES_FISCAUX_COFI.get(c_code, f"Centre ({c_code})")
+    forme_lib = FORMES_JURIDIQUES_COFI.get(f_code, f"Forme ({f_code})")
+
+    if r_code == "2":
+        if c_code in ("G", "Z"):
+            regle = "TTC_SANS_PRECOMPTE"
+            reg_lib = f"Réel Assujetti TVA ({cofi}) — Paiement TTC intégral sans précompte ({centre_lib})"
+        else:
+            regle = "PRECOMPTE_TVA_100"
+            reg_lib = f"Réel Assujetti TVA ({cofi}) — Précompte TVA 100% obligatoire (Centre : {centre_lib})"
+        assuj = True
+    elif r_code == "1":
+        regle = "CGU_NON_ASSUJETTI"
+        reg_lib = f"Contribution Globale Unique CGU ({cofi}) — Non assujetti TVA (TVA non facturable / non déductible)"
+        assuj = False
+    else:
+        regle = "REEL_NON_ASSUJETTI"
+        reg_lib = f"Régime du Réel Non Assujetti TVA ({cofi}) — TVA non facturable / non déductible"
+        assuj = False
+
+    return {
+        "valide": True, "cofi": cofi, "regime_code": r_code,
+        "regime_lib": reg_lib, "centre_lib": centre_lib, "forme_lib": forme_lib,
+        "regle_paiement": regle, "assujetti_tva": assuj
+    }
 
 PLAN_COMPTES_GUIDE = {
     "Achat (AC)": [
@@ -21,17 +82,13 @@ PLAN_COMPTES_GUIDE = {
         "604000 - Achats stockés de matières & fournitures consommables",
         "605000 - Autres achats (Carburant, Eau, Électricité, Fournitures bureau)",
         "611000 - Transports sur achats & fret",
-        "613000 - Transports pour le compte de tiers",
         "621000 - Sous-traitance générale (Chantiers / Travaux sous-traités)",
         "622000 - Locations et charges locatives (Loyer bureau, magasin, engins)",
         "624000 - Entretien, réparations et maintenance",
         "625000 - Primes d'assurance (Véhicules, locaux, responsabilité)",
-        "626000 - Études, recherches et documentation",
-        "627000 - Publicité, publications et relations publiques",
         "628000 - Frais de télécommunications (Internet, Téléphone)",
         "631000 - Frais bancaires et commissions",
         "632400 - Honoraires (Avocats, Notaires, Conseils, Audit)",
-        "241000 - Matériel et outillage industriel et commercial",
         "244000 - Matériel et mobilier de bureau / Informatique",
         "245000 - Matériel de transport (Véhicules, Camions)"
     ],
@@ -42,30 +99,18 @@ PLAN_COMPTES_GUIDE = {
         "706000 - Services vendus (Prestations, Commissions courtage, Conseil)",
         "707000 - Produits accessoires (Ports facturés, Locations diverses)"
     ],
-    "Banque (BQ)": [
-        "52101 - BOA (Bank of Africa)",
-        "52102 - CBAO / Attijariwafa",
-        "52103 - Ecobank / SGBS",
-        "52199 - Mobile Money (Wave / Orange Money)"
-    ],
-    "Caisse (CA)": [
-        "57100 - Caisse Principale Espèces"
-    ],
     "Opérations Diverses (OD)": [
         "603100 - Variations des stocks de marchandises (Inventaire)",
         "311000 - Stocks de marchandises (Bilan)",
-        "661000 - Rémunérations directes versées au personnel",
-        "664000 - Charges sociales patronales (IPRES / CSS / CNPS)",
-        "641000 - Impôts et taxes directs (Patente, CEL, CFCE)",
-        "681300 - Dotations aux amortissements des immobilisations",
-        "101000 - Capital social / Apport exploitant",
-        "471000 - Compte d'attente à régulariser"
+        "659300 - Charges pour dépréciations sur stocks (Casse / Péremption)",
+        "391000 - Dépréciations des stocks de marchandises",
+        "681300 - Dotations aux amortissements des immobilisations"
     ]
 }
 
 def proposer_compte_auto(libelle, journal_defaut="AC"):
     txt = str(libelle or "").lower()
-    if any(w in txt for w in ["vente", "facture client", "prestation", "travaux", "commission", "honoraire recu"]):
+    if any(w in txt for w in ["vente", "facture client", "prestation", "travaux", "commission"]):
         if "travaux" in txt or "chantier" in txt:
             return "VE", "705000", "Ventes de travaux facturés"
         if "marchandise" in txt or "negoce" in txt or "gros" in txt:
@@ -73,7 +118,7 @@ def proposer_compte_auto(libelle, journal_defaut="AC"):
         return "VE", "706000", "Prestations de services vendus"
     if any(w in txt for w in ["loyer", "bail", "location"]):
         return "AC", "622000", "Locations et charges locatives"
-    if any(w in txt for w in ["senelec", "sde", "sen'eau", "carburant", "essence", "gasoil", "fourniture", "eau", "electricite"]):
+    if any(w in txt for w in ["senelec", "sde", "sen'eau", "carburant", "gasoil", "fourniture", "eau", "electricite"]):
         return "AC", "605000", "Autres achats (Eau, Élec, Carburant)"
     if any(w in txt for w in ["orange", "free", "expresso", "internet", "telecom", "telephone", "fibre"]):
         return "AC", "628000", "Frais de télécommunications"
@@ -81,22 +126,11 @@ def proposer_compte_auto(libelle, journal_defaut="AC"):
         return "AC", "625000", "Primes d'assurance"
     if any(w in txt for w in ["transport", "fret", "transit", "douane", "livraison"]):
         return "AC", "611000", "Transports sur achats & fret"
-    if any(w in txt for w in ["entretien", "reparation", "maintenance", "garage"]):
-        return "AC", "624000", "Entretien, réparations et maintenance"
     if any(w in txt for w in ["honoraire", "notaire", "avocat", "conseil", "audit"]):
         return "AC", "632400", "Honoraires professionnels"
-    if any(w in txt for w in ["frais bancaire", "agio", "commission bancaire", "tenue de compte", "tob"]):
-        return "BQ", "631000", "Frais bancaires et commissions"
-    if any(w in txt for w in ["ciment", "fer", "beton", "materiaux", "chantier"]):
-        return "AC", "602000", "Achats de matières premières & matériaux"
-    if any(w in txt for w in ["ordinateur", "pc ", "imprimante", "mobilier", "bureau"]):
-        return "AC", "244000", "Matériel et mobilier de bureau"
-    if any(w in txt for w in ["vehicule", "voiture", "camion", "moto"]):
-        return "AC", "245000", "Matériel de transport"
     if journal_defaut == "VE":
-        return "VE", "706000", "Prestations de services vendus"
+        return "VE", "701000", "Ventes de marchandises"
     return "AC", "601000", "Achats de marchandises"
-
 def extraire_infos_facture_texte(texte_brut):
     infos = {"date": datetime.today().strftime("%d/%m/%Y"), "piece": "FAC-AUTO", "tiers": "Fournisseur / Client", "ninea": "", "ht": 0.0, "tva": 0.0, "ttc": 0.0}
     if not texte_brut:
@@ -107,9 +141,9 @@ def extraire_infos_facture_texte(texte_brut):
     m_num = re.search(r'(?:Facture|Invoice|N°|No|Ref)\s*[:.#-]*\s*([A-Z0-9/-]{3,20})', texte_brut, re.IGNORECASE)
     if m_num:
         infos["piece"] = m_num.group(1).strip()
-    m_nin = re.search(r'(?:NINEA|NCC|IFU)\s*[:.-]*\s*([A-Z0-9\s-]{6,20})', texte_brut, re.IGNORECASE)
+    m_nin = re.search(r'(?:NINEA|NCC|IFU)\s*[:.-]*\s*([0-9]{5,9}\s*[012][A-Z]\d)', texte_brut, re.IGNORECASE)
     if m_nin:
-        infos["ninea"] = m_nin.group(1).strip().split("\n")[0][:20]
+        infos["ninea"] = m_nin.group(1).strip().upper()[:20]
 
     for l in [x.strip() for x in texte_brut.split("\n") if len(x.strip()) > 3][:12]:
         if re.search(r'\b(SARL|SUARL|SA|SAS|ETS|GIE|SOCIETE|CABINET|SENELEC|ORANGE|SONATEL)\b', l, re.IGNORECASE):
@@ -139,6 +173,82 @@ def extraire_infos_facture_texte(texte_brut):
         infos["ht"] = round(infos["ttc"] / 1.18, 0) if infos["tva"] > 0 else infos["ttc"]
     return infos
 
+def analyser_documents_stocks_ia(liste_fichiers, ctx):
+    if not liste_fichiers:
+        return []
+    textes_docs = []
+    for f in liste_fichiers:
+        nom = f.name
+        txt = ""
+        if nom.lower().endswith(".pdf"):
+            import pdfplumber
+            with pdfplumber.open(f) as p_doc:
+                txt = "\n".join([pg.extract_text() or "" for pg in p_doc.pages])
+        elif nom.lower().endswith((".png", ".jpg", ".jpeg")) and pytesseract is not None:
+            txt = pytesseract.image_to_string(Image.open(f), lang="fra+eng")
+        elif nom.lower().endswith((".xlsx", ".xls", ".csv")):
+            df_t = ctx["lire_un_fichier"](f)
+            txt = df_t.to_string() if not df_t.empty else ""
+        else:
+            txt = f.getvalue().decode("utf-8", errors="ignore")
+        if txt.strip():
+            textes_docs.append(f"=== DOCUMENT : {nom} ===\n{txt[:3500]}")
+
+    if not textes_docs:
+        return []
+
+    bloc_concat = "\n\n".join(textes_docs)
+    cle_api = st.secrets.get("GEMINI_API_KEY", "")
+    if GENAI_DISPO and cle_api:
+        try:
+            client = genai.Client(api_key=cle_api)
+            prompt_st = (
+                "Tu es un expert en comptabilité matière SYSCOHADA. Analyse ces documents commerciaux (factures d'achat, factures de vente, bons de livraison) "
+                "et extrais CHAQUE mouvement de marchandise sous forme d'un tableau JSON strict (sans texte autour, uniquement le JSON) avec les clés exactes : "
+                '[{"Date": "JJ/MM/AAAA", "Piece": "N° doc", "Type_Mouvement": "ENTREE (Achat)" ou "SORTIE (Vente/Livraison)", '
+                '"Code_Article": "ART-XXX", "Designation": "Nom précis du produit", "Quantite": 0, "Prix_Unitaire": 0, "Tiers": "Nom client ou fournisseur"}].\n'
+                f"Documents :\n{bloc_concat}"
+            )
+            for mod in ["gemini-2.5-pro", "gemini-2.5-flash", "gemini-2.0-flash"]:
+                try:
+                    rep = client.models.generate_content(model=mod, contents=prompt_st)
+                    if rep and rep.text:
+                        brut_j = re.sub(r'^```json|```$', '', rep.text.strip(), flags=re.MULTILINE).strip()
+                        data_j = json.loads(brut_j)
+                        if isinstance(data_j, list) and data_j:
+                            return data_j
+                except Exception:
+                    continue
+        except Exception:
+            pass
+
+    mouvements_secours = []
+    for doc_txt in textes_docs:
+        lignes = [l.strip() for l in doc_txt.split("\n") if l.strip()]
+        nom_d = lignes[0].replace("=", "").replace("DOCUMENT :", "").strip() if lignes else "DOC"
+        est_vente = any(w in doc_txt.lower() for w in ["facture client", "fv-", "bon de livraison", "bl-", "vente", "doit :"])
+        type_m = "SORTIE (Vente/Livraison)" if est_vente else "ENTREE (Achat)"
+        inf = extraire_infos_facture_texte(doc_txt)
+        for idx_l, l in enumerate(lignes):
+            m_art = re.search(r'^([A-Za-zÀ-ÿ0-9\s/-]{4,35})\s+(\d{1,5})\s+(\d{1,3}(?:[\s.,]\d{3})+|\d{3,7})', l)
+            if m_art and not any(k in l.lower() for k in ["total", "tva", "date", "ninea", "rccm", "facture"]):
+                des = m_art.group(1).strip()
+                qte = float(m_art.group(2))
+                pu = ctx["nettoyer_montant"](m_art.group(3))
+                if qte > 0 and pu > 0:
+                    mouvements_secours.append({
+                        "Date": inf["date"], "Piece": inf["piece"], "Type_Mouvement": type_m,
+                        "Code_Article": f"ART-{abs(hash(des.lower())) % 900 + 100}",
+                        "Designation": des, "Quantite": qte, "Prix_Unitaire": pu, "Tiers": inf["tiers"]
+                    })
+        if not mouvements_secours and inf["ht"] > 0:
+            mouvements_secours.append({
+                "Date": inf["date"], "Piece": inf["piece"], "Type_Mouvement": type_m,
+                "Code_Article": "ART-001", "Designation": f"Marchandises ({nom_d[:25]})",
+                "Quantite": 1.0, "Prix_Unitaire": inf["ht"], "Tiers": inf["tiers"]
+            })
+    return mouvements_secours
+
 def generer_attestation_precompte_pdf(dos, fournisseur, ninea_fourn, num_facture, date_facture, mnt_ht, mnt_tva, nettoyer_txt):
     pdf = FPDF()
     pdf.add_page()
@@ -153,7 +263,7 @@ def generer_attestation_precompte_pdf(dos, fournisseur, ninea_fourn, num_facture
     pdf.set_x(36)
     pdf.set_font("Helvetica", "", 8.5)
     pdf.set_text_color(255, 255, 255)
-    pdf.cell(0, 5, "Retenue a la source sur prestataire / fournisseur releve du regime CGU ou non-assujetti", ln=True)
+    pdf.cell(0, 5, "Retenue a la source sur fournisseur assujetti hors CGE/CME (COFI ne commencant pas par 2G ou 2Z)", ln=True)
     pdf.ln(10)
 
     pdf.set_font("Helvetica", "B", 10.5)
@@ -162,7 +272,7 @@ def generer_attestation_precompte_pdf(dos, fournisseur, ninea_fourn, num_facture
     pdf.set_font("Helvetica", "", 9.5)
     pdf.set_text_color(25, 25, 25)
     pdf.cell(0, 6, nettoyer_txt(f"Raison Sociale : {dos['raison_sociale']}"), ln=True)
-    pdf.cell(0, 6, nettoyer_txt(f"NINEA : {dos.get('identifiant_fiscal') or 'Non renseigne'} | RCCM : {dos.get('rccm') or 'Non renseigne'}"), ln=True)
+    pdf.cell(0, 6, nettoyer_txt(f"NINEA / COFI : {dos.get('identifiant_fiscal') or 'Non renseigne'} | RCCM : {dos.get('rccm') or 'Non renseigne'}"), ln=True)
     pdf.cell(0, 6, nettoyer_txt(f"Adresse : {dos.get('adresse') or 'Dakar, Senegal'}"), ln=True)
     pdf.ln(4)
 
@@ -172,7 +282,7 @@ def generer_attestation_precompte_pdf(dos, fournisseur, ninea_fourn, num_facture
     pdf.set_font("Helvetica", "", 9.5)
     pdf.set_text_color(25, 25, 25)
     pdf.cell(0, 6, nettoyer_txt(f"Nom / Raison Sociale : {fournisseur}"), ln=True)
-    pdf.cell(0, 6, nettoyer_txt(f"NINEA Fournisseur (terminaison 1 = Precompte obligatoire) : {ninea_fourn}"), ln=True)
+    pdf.cell(0, 6, nettoyer_txt(f"NINEA / COFI Fournisseur : {ninea_fourn}"), ln=True)
     pdf.ln(4)
 
     pdf.set_font("Helvetica", "B", 10.5)
@@ -201,22 +311,24 @@ def generer_attestation_precompte_pdf(dos, fournisseur, ninea_fourn, num_facture
     pdf.cell(0, 6, f"Fait a Dakar, le {datetime.today().strftime('%d/%m/%Y')} - Cachet et Signature :", ln=True)
     return bytes(pdf.output())
 
-def generer_facture_client_pdf(dos, client_nom, client_ninea, client_adr, num_fac, date_fac, lignes_df, tva_taux, nettoyer_txt):
+def generer_facture_client_pdf(dos, client_nom, client_ninea, client_adr, num_fac, date_fac, lignes_df, tva_taux, mention_fiscale, nettoyer_txt):
     pdf = FPDF()
     pdf.add_page()
     pdf.set_fill_color(15, 37, 55)
     pdf.rect(0, 0, 210, 32, "F")
-    if os.path.exists("logo_aksion_bleu.jpg"):
+    if "aksion" in dos["raison_sociale"].lower() and os.path.exists("logo_aksion_bleu.jpg"):
         pdf.image("logo_aksion_bleu.jpg", 10, 4, 24)
-    pdf.set_xy(38, 7)
+        pdf.set_xy(38, 7)
+    else:
+        pdf.set_xy(12, 7)
     pdf.set_font("Helvetica", "B", 15)
     pdf.set_text_color(212, 172, 13)
     pdf.cell(0, 7, nettoyer_txt(dos["raison_sociale"].upper()), ln=True)
-    pdf.set_x(38)
+    pdf.set_x(38 if "aksion" in dos["raison_sociale"].lower() else 12)
     pdf.set_font("Helvetica", "", 8.5)
     pdf.set_text_color(255, 255, 255)
-    pdf.cell(0, 5, nettoyer_txt(f"NINEA : {dos.get('identifiant_fiscal') or 'En cours'} | RCCM : {dos.get('rccm') or 'En cours'}"), ln=True)
-    pdf.set_x(38)
+    pdf.cell(0, 5, nettoyer_txt(f"NINEA / COFI : {dos.get('identifiant_fiscal') or 'En cours'} | RCCM : {dos.get('rccm') or 'En cours'}"), ln=True)
+    pdf.set_x(38 if "aksion" in dos["raison_sociale"].lower() else 12)
     pdf.cell(0, 5, nettoyer_txt(f"Adresse : {dos.get('adresse') or 'Dakar, Senegal'}"), ln=True)
     pdf.ln(10)
 
@@ -231,7 +343,7 @@ def generer_facture_client_pdf(dos, client_nom, client_ninea, client_adr, num_fa
     pdf.set_text_color(30, 30, 30)
     pdf.set_x(14)
     pdf.cell(95, 5.5, nettoyer_txt(f"Date d'emission : {date_fac}"))
-    pdf.cell(90, 5.5, nettoyer_txt(f"NINEA Client : {client_ninea or 'Non precise'}"), ln=True)
+    pdf.cell(90, 5.5, nettoyer_txt(f"NINEA / COFI Client : {client_ninea or 'Non precise'}"), ln=True)
     pdf.set_x(14)
     pdf.cell(95, 5.5, "Devise : Franc CFA (XOF)")
     pdf.cell(90, 5.5, nettoyer_txt(f"Adresse : {client_adr or 'Non precisee'}"), ln=True)
@@ -271,7 +383,52 @@ def generer_facture_client_pdf(dos, client_nom, client_ninea, client_adr, num_fa
     pdf.cell(155, 8, "NET A PAYER TTC :", align="R")
     pdf.cell(35, 8, f"{tot_ttc:,.0f} F CFA".replace(",", " "), border=1, align="R", fill=True, ln=True)
 
+    if mention_fiscale:
+        pdf.ln(5)
+        pdf.set_font("Helvetica", "I", 8.8)
+        pdf.set_text_color(80, 80, 80)
+        pdf.multi_cell(190, 5, nettoyer_txt(mention_fiscale))
+
     return bytes(pdf.output()), tot_ht, mnt_tva, tot_ttc
+
+def generer_fiche_stock_pdf(dos, article_nom, df_fiche, nettoyer_txt):
+    pdf = FPDF()
+    pdf.add_page()
+    pdf.set_fill_color(15, 37, 55)
+    pdf.rect(0, 0, 210, 28, "F")
+    pdf.set_xy(12, 6)
+    pdf.set_font("Helvetica", "B", 13.5)
+    pdf.set_text_color(212, 172, 13)
+    pdf.cell(0, 7, nettoyer_txt(f"FICHE DE STOCK SYSCOHADA (CMUP) - {dos['raison_sociale'].upper()}"), ln=True)
+    pdf.set_x(12)
+    pdf.set_font("Helvetica", "", 8.8)
+    pdf.set_text_color(255, 255, 255)
+    pdf.cell(0, 5, nettoyer_txt(f"Article : {article_nom} | Edite le : {datetime.today().strftime('%d/%m/%Y')}"), ln=True)
+    pdf.ln(8)
+
+    pdf.set_fill_color(15, 37, 55)
+    pdf.set_text_color(255, 255, 255)
+    pdf.set_font("Helvetica", "B", 8.5)
+    pdf.cell(22, 7.5, "Date", border=1, fill=True)
+    pdf.cell(26, 7.5, "Piece", border=1, fill=True)
+    pdf.cell(42, 7.5, "Mouvement / Tiers", border=1, fill=True)
+    pdf.cell(22, 7.5, "Entree Qte", border=1, align="R", fill=True)
+    pdf.cell(22, 7.5, "Sortie Qte", border=1, align="R", fill=True)
+    pdf.cell(26, 7.5, "CMUP (F)", border=1, align="R", fill=True)
+    pdf.cell(30, 7.5, "Stock Val. (F)", border=1, align="R", fill=True, ln=True)
+
+    pdf.set_text_color(20, 20, 20)
+    pdf.set_font("Helvetica", "", 8)
+    for _, r in df_fiche.iterrows():
+        pdf.cell(22, 6.5, nettoyer_txt(str(r.get("Date", "")))[:10], border=1)
+        pdf.cell(26, 6.5, nettoyer_txt(str(r.get("Piece", "")))[:14], border=1)
+        pdf.cell(42, 6.5, nettoyer_txt(str(r.get("Tiers", "")))[:23], border=1)
+        pdf.cell(22, 6.5, f"{float(r.get('Entree_Qte', 0)):g}", border=1, align="R")
+        pdf.cell(22, 6.5, f"{float(r.get('Sortie_Qte', 0)):g}", border=1, align="R")
+        pdf.cell(26, 6.5, f"{float(r.get('CMUP', 0)):,.0f}".replace(",", " "), border=1, align="R")
+        pdf.cell(30, 6.5, f"{float(r.get('Valeur_Stock', 0)):,.0f}".replace(",", " "), border=1, align="R", ln=True)
+
+    return bytes(pdf.output())
 
 def afficher(ctx):
     dos = ctx["dos"]
@@ -281,20 +438,23 @@ def afficher(ctx):
     convertir_date_propre = ctx["convertir_date_propre"]
     nettoyer_txt = ctx["nettoyer_texte_pdf"]
 
+    cofi_dossier = decoder_cofi_senegal(dos.get("identifiant_fiscal", ""))
+
     sp2_1, sp2_2, sp2_3, sp2_4, sp2_5 = st.tabs([
-        "📥 2.1 Import & Comptabilisation Auto",
-        "🧾 2.2 Facturation Client Officielle",
+        "📥 2.1 Import & Comptabilisation Auto (COFI)",
+        "🧾 2.2 Facturation Cabinet & Clients",
         "🏗️ 2.3 Immobilisations & Amortissements",
         "🔍 2.4 Rapprochement Comptes Tiers",
-        "📦 2.5 Stocks, CMUP & Inventaire Gros"
+        "📦 2.5 Comptabilité Matière, IA & Stocks CMUP"
     ])
 
     with sp2_1:
-        st.subheader(f"📥 Importation Multi-Pièces & Comptabilisation Automatique — {dos['raison_sociale']}")
-        st.caption("Chargez vos factures d'achats, ventes, relevés ou reçus (PDF, Excel, CSV, JPG/PNG) : le moteur SYSCOHADA détecte les montants, la TVA, les retenues (Précompte TVA / BRS 5%) et passe les écritures.")
+        st.subheader(f"📥 Importation Multi-Pièces & Décodeur Fiscal COFI DGID — {dos['raison_sociale']}")
+        if cofi_dossier["valide"]:
+            st.caption(f"🆔 **Régime fiscal du dossier actif :** {cofi_dossier['regime_lib']}")
 
         fichiers_p2 = st.file_uploader(
-            "Glissez une ou plusieurs pièces comptables :",
+            "Glissez une ou plusieurs pièces comptables (Factures, Reçus, Relevés) :",
             type=["pdf", "xlsx", "xls", "csv", "jpg", "jpeg", "png", "txt"],
             accept_multiple_files=True,
             key="up_pieces_p2"
@@ -322,7 +482,7 @@ def afficher(ctx):
                         num_p = st.text_input("Numéro de pièce :", value=inf_f["piece"])
                     with c2:
                         tiers_op = st.text_input("Fournisseur / Client :", value=inf_f["tiers"])
-                        ninea_op = st.text_input("NINEA / NCC du tiers (finissant par 1 = Précompte TVA) :", value=inf_f["ninea"])
+                        ninea_op = st.text_input("NINEA + COFI du tiers (ex: 0001462 2G3) :", value=inf_f["ninea"])
                         lib_op = st.text_input("Libellé comptable :", value=f"{inf_f['tiers']} - Facture {inf_f['piece']}")
                     with c3:
                         j_def = "VE" if "Vente" in type_op else "AC"
@@ -333,14 +493,24 @@ def afficher(ctx):
                         mnt_ht_in = st.number_input("Montant HT (F CFA) :", min_value=0.0, value=float(inf_f["ht"]), step=1000.0)
                         tva_in = st.number_input("Montant TVA (F CFA) :", min_value=0.0, value=float(inf_f["tva"]), step=500.0)
 
-                    retenue_spec = st.selectbox("Régime fiscal spécifique :", [
-                        "Standard (TVA déductible / collectée normale)",
-                        "Précompte TVA 100% (Fournisseur CGU / NINEA finissant par 1)",
+                    cofi_tiers = decoder_cofi_senegal(ninea_op)
+                    if ninea_op.strip():
+                        if cofi_tiers["regle_paiement"] == "TTC_SANS_PRECOMPTE":
+                            st.success(f"✅ **COFI {cofi_tiers['cofi']} ({cofi_tiers['centre_lib']}) :** Fournisseur CGE/CME — Paiement **TTC intégral sans précompte**.")
+                        elif cofi_tiers["regle_paiement"] == "PRECOMPTE_TVA_100":
+                            st.warning(f"⚠️ **COFI {cofi_tiers['cofi']} ({cofi_tiers['centre_lib']}) :** Assujetti hors G/Z — **Précompte TVA 100% obligatoire** (Paiement HT au fournisseur + reversement TVA DGID).")
+                        elif cofi_tiers["regle_paiement"] in ("CGU_NON_ASSUJETTI", "REEL_NON_ASSUJETTI"):
+                            st.error(f"🚫 **COFI {cofi_tiers['cofi']} :** {cofi_tiers['regime_lib']}.")
+
+                    retenue_spec = st.selectbox("Règle fiscale appliquée :", [
+                        "Automatique selon COFI DGID (2G/2Z = TTC sans précompte | Autre 2 = Précompte 100% | 0/1 = Sans TVA)",
+                        "Forcer Paiement TTC Intégral (Fournisseur 2G ou 2Z)",
+                        "Forcer Précompte TVA 100% (Fournisseur assujetti hors 2G/2Z)",
                         "Retenue BRS 5% (Prestataire individuel sans NINEA)",
-                        "Exonéré / Non assujetti TVA"
+                        "Exonéré / Non assujetti TVA (COFI 0 ou 1)"
                     ])
                     delai_reg = st.number_input("Délai d'échéance (jours, 0 = comptant) :", min_value=0, max_value=180, value=30, step=15)
-                    btn_val_p2 = st.form_submit_button("✅ Comptabiliser la Pièce dans le Journal Central", type="primary", use_container_width=True)
+                    btn_val_p2 = st.form_submit_button("✅ Comptabiliser la Pièce selon Règle DGID", type="primary", use_container_width=True)
 
                 if btn_val_p2 and mnt_ht_in > 0:
                     code_cpt = cpt_choisi.split("-")[0].strip()
@@ -356,27 +526,34 @@ def afficher(ctx):
                         creer_titre_ouvert("Client (411)", num_p, tiers_op, dt_op, delai_reg, ttc_tot)
                         st.success(f"✅ Facture de vente {num_p} comptabilisée ({ttc_tot:,.0f} F CFA TTC) !".replace(",", " "))
                     else:
-                        est_precompte = ("Précompte" in retenue_spec) or (ninea_op.strip().endswith("1") and tva_in > 0)
+                        est_ttc_direct = ("Forcer Paiement TTC" in retenue_spec) or ("Automatique" in retenue_spec and cofi_tiers["regle_paiement"] == "TTC_SANS_PRECOMPTE")
+                        est_precompte = ("Forcer Précompte" in retenue_spec) or ("Automatique" in retenue_spec and cofi_tiers["regle_paiement"] == "PRECOMPTE_TVA_100" and tva_in > 0)
+                        est_non_assuj = ("Exonéré" in retenue_spec) or ("Automatique" in retenue_spec and cofi_tiers["regle_paiement"] in ("CGU_NON_ASSUJETTI", "REEL_NON_ASSUJETTI"))
                         est_brs = ("BRS" in retenue_spec)
+
                         ecritures = [{"Date": dt_op, "Journal": "AC", "Piece": num_p, "Compte": code_cpt, "Libelle": lib_op, "Debit": mnt_ht_in, "Credit": 0.0}]
                         net_fournisseur = ttc_tot
-                        if est_precompte and tva_in > 0:
+                        if est_non_assuj:
+                            net_fournisseur = mnt_ht_in
+                        elif est_precompte and tva_in > 0:
                             ecritures.append({"Date": dt_op, "Journal": "AC", "Piece": num_p, "Compte": "445200", "Libelle": f"TVA récupérable précomptée / {num_p}", "Debit": tva_in, "Credit": 0.0})
                             ecritures.append({"Date": dt_op, "Journal": "AC", "Piece": num_p, "Compte": "444100", "Libelle": f"TVA précomptée à reverser DGID / {num_p}", "Debit": 0.0, "Credit": tva_in})
                             net_fournisseur = mnt_ht_in
                             st.session_state["derniere_attestation_precompte"] = {
-                                "fournisseur": tiers_op, "ninea": ninea_op or "Terminaison 1", "piece": num_p, "date": dt_op, "ht": mnt_ht_in, "tva": tva_in
+                                "fournisseur": tiers_op, "ninea": ninea_op or cofi_tiers["cofi"], "piece": num_p, "date": dt_op, "ht": mnt_ht_in, "tva": tva_in
                             }
-                        elif tva_in > 0 and "Exonéré" not in retenue_spec:
-                            ecritures.append({"Date": dt_op, "Journal": "AC", "Piece": num_p, "Compte": "445200", "Libelle": f"TVA déductible / {num_p}", "Debit": tva_in, "Credit": 0.0})
+                        elif tva_in > 0:
+                            ecritures.append({"Date": dt_op, "Journal": "AC", "Piece": num_p, "Compte": "445200", "Libelle": f"TVA déductible ({cofi_tiers['cofi'] or '2G/2Z'}) / {num_p}", "Debit": tva_in, "Credit": 0.0})
+
                         if est_brs:
                             mnt_brs = round(mnt_ht_in * 0.05, 0)
                             ecritures.append({"Date": dt_op, "Journal": "AC", "Piece": num_p, "Compte": "447800", "Libelle": f"Retenue BRS 5% à reverser DGID / {num_p}", "Debit": 0.0, "Credit": mnt_brs})
                             net_fournisseur -= mnt_brs
+
                         ecritures.append({"Date": dt_op, "Journal": "AC", "Piece": num_p, "Compte": "401000", "Libelle": f"Fournisseur {tiers_op} - {num_p}", "Debit": 0.0, "Credit": net_fournisseur})
                         enregistrer_operation_comptable(ecritures, "Crédit Fournisseur (401)")
                         creer_titre_ouvert("Fournisseur (401)", num_p, tiers_op, dt_op, delai_reg, net_fournisseur)
-                        st.success(f"✅ Pièce d'achat {num_p} comptabilisée (Net fournisseur : {net_fournisseur:,.0f} F CFA) !".replace(",", " "))
+                        st.success(f"✅ Pièce {num_p} comptabilisée (Net fournisseur : {net_fournisseur:,.0f} F CFA) !".replace(",", " "))
 
                 if "derniere_attestation_precompte" in st.session_state:
                     att = st.session_state["derniere_attestation_precompte"]
@@ -410,31 +587,43 @@ def afficher(ctx):
                         st.success(f"✅ {nb_ok} opérations comptabilisées automatiquement !")
 
     with sp2_2:
-        st.subheader(f"🧾 Édition de Facture Client Officielle & Comptabilisation — {dos['raison_sociale']}")
+        st.subheader(f"🧾 Facturation Officielle au nom de : {dos['raison_sociale']}")
+        if "aksion" in dos["raison_sociale"].lower():
+            st.info("🏛️ **Mode Cabinet AKSION FINEX actif :** Vous émettez actuellement vos propres factures d'honoraires/conseil au nom d'AKSION FINEX. Pour facturer au nom d'un client, sélectionnez son dossier dans la barre latérale.")
+        else:
+            st.info(f"🏢 **Mode Mandataire Client actif :** Cette facture sera émise officiellement au nom, NINEA/COFI et adresse de **{dos['raison_sociale']}** pour ses propres clients.")
+
+        mention_auto = ""
+        taux_tva_defaut = 0
+        if cofi_dossier["valide"] and not cofi_dossier["assujetti_tva"]:
+            taux_tva_defaut = 1
+            mention_auto = f"Entreprise soumise au regime {cofi_dossier['regime_lib']} - TVA non applicable (CGI Senegal)."
+            st.warning(f"⚖️ **Règle COFI {cofi_dossier['cofi']} détectée :** Ce dossier n'est pas assujetti à la TVA — facturation verrouillée à **0 %** avec mention légale obligatoire.")
+
         fc1, fc2 = st.columns(2)
         with fc1:
-            cli_nom = st.text_input("Nom / Raison sociale du client :", placeholder="Ex: Société Générale de Distribution", key="fac_cli_nom")
-            cli_ninea = st.text_input("NINEA / NCC du client :", placeholder="Ex: 004589214 2G3", key="fac_cli_nin")
-            cli_adr = st.text_input("Adresse du client :", value="Dakar, Sénégal", key="fac_cli_adr")
+            cli_nom = st.text_input("Nom / Raison sociale du client facturé :", placeholder="Ex: Société Générale de Distribution", key="fac_cli_nom")
+            cli_ninea = st.text_input("NINEA / COFI du client facturé :", placeholder="Ex: 004589214 2G3", key="fac_cli_nin")
+            cli_adr = st.text_input("Adresse du client facturé :", value="Dakar, Sénégal", key="fac_cli_adr")
         with fc2:
             num_fac_v = st.text_input("Numéro de facture :", value=f"FV-2027-{datetime.today().strftime('%m%d')}", key="fac_num_v")
             dt_fac_v = st.text_input("Date d'émission :", value=datetime.today().strftime("%d/%m/%Y"), key="fac_dt_v")
-            tva_fac_v = st.selectbox("Taux TVA :", [18.0, 0.0], index=0, key="fac_tva_v")
+            tva_fac_v = st.selectbox("Taux TVA applicable :", [18.0, 0.0], index=taux_tva_defaut, key="fac_tva_v")
 
         df_lignes_fac = st.data_editor(
             pd.DataFrame([
-                {"Designation": "Vente de marchandises / Prestations", "Quantite": 1, "Prix_Unitaire_HT": 500000.0},
+                {"Designation": "Honoraires d'assistance / Prestations de conseil" if "aksion" in dos["raison_sociale"].lower() else "Vente de marchandises / Prestations", "Quantite": 1, "Prix_Unitaire_HT": 500000.0},
             ]),
             num_rows="dynamic",
             use_container_width=True,
             key="ed_lignes_fac"
         )
         if cli_nom.strip():
-            pdf_fac_bytes, ht_f, tva_f, ttc_f = generer_facture_client_pdf(dos, cli_nom, cli_ninea, cli_adr, num_fac_v, dt_fac_v, df_lignes_fac, tva_fac_v, nettoyer_txt)
+            pdf_fac_bytes, ht_f, tva_f, ttc_f = generer_facture_client_pdf(dos, cli_nom, cli_ninea, cli_adr, num_fac_v, dt_fac_v, df_lignes_fac, tva_fac_v, mention_auto, nettoyer_txt)
             bf1, bf2 = st.columns(2)
             with bf1:
                 st.download_button(
-                    "📄 Télécharger la Facture Client (PDF Officiel)",
+                    f"📄 Télécharger la Facture ({dos['raison_sociale'][:22]}) (PDF)",
                     data=pdf_fac_bytes,
                     file_name=f"Facture_{num_fac_v}_{cli_nom.replace(' ', '_')}.pdf",
                     mime="application/pdf",
@@ -446,7 +635,7 @@ def afficher(ctx):
                     cpt_v = "701000" if "Commerce" in dos["secteur"] else "706000"
                     ecr_v = [
                         {"Date": dt_fac_v, "Journal": "VE", "Piece": num_fac_v, "Compte": "411000", "Libelle": f"Client {cli_nom} - {num_fac_v}", "Debit": ttc_f, "Credit": 0.0},
-                        {"Date": dt_fac_v, "Journal": "VE", "Piece": num_fac_v, "Compte": cpt_v, "Libelle": f"Vente / Facture {num_fac_v}", "Debit": 0.0, "Credit": ht_f}
+                        {"Date": dt_fac_v, "Journal": "VE", "Piece": num_fac_v, "Compte": cpt_v, "Libelle": f"Facture {num_fac_v} - {cli_nom}", "Debit": 0.0, "Credit": ht_f}
                     ]
                     if tva_f > 0:
                         ecr_v.append({"Date": dt_fac_v, "Journal": "VE", "Piece": num_fac_v, "Compte": "443100", "Libelle": f"TVA collectée / {num_fac_v}", "Debit": 0.0, "Credit": tva_f})
@@ -483,6 +672,7 @@ def afficher(ctx):
             if ecr_am:
                 enregistrer_operation_comptable(ecr_am, "Amortissements SYSCOHADA")
                 st.success("✅ Écriture d'amortissement enregistrée !")
+
     with sp2_4:
         st.subheader(f"🔍 Rapprochement & Lettrage des Comptes Tiers — {dos['raison_sociale']}")
         t_ouv = st.session_state.get("titres_ouverts", pd.DataFrame())
@@ -492,90 +682,161 @@ def afficher(ctx):
             st.info("Aucun titre ouvert client (411) ou fournisseur (401) enregistré pour le moment.")
 
     with sp2_5:
-        st.subheader(f"📦 Gestion des Stocks, Valorisation CMUP & Inventaire SYSCOHADA — {dos['raison_sociale']}")
-        st.caption("Pilotage dédié aux commerçants de gros, demi-gros et distributeurs : calcul du Coût Moyen Unitaire Pondéré (CMUP), détection des écarts d'inventaire (vol/casse) et écritures de variation de stocks.")
+        st.subheader(f"📦 Comptabilité Matière IA, Fiches de Stock CMUP & Inventaire — {dos['raison_sociale']}")
+        st.caption("Importez en lot des factures d'achats, factures de ventes et bons de livraison (PDF, Excel, CSV, Photos) : l'IA classe chaque mouvement sur la fiche de stock du produit, recalcule le CMUP et croise le solde théorique avec l'inventaire physique.")
 
-        if "stocks_articles" not in st.session_state:
-            st.session_state["stocks_articles"] = [
-                {"Code": "ART-001", "Désignation": "Riz Parfumé Sac 50kg (Gros)", "Stock_Initial_Qte": 200, "Cout_Unit_Initial": 18500.0, "Entrees_Qte": 500, "Cout_Unit_Entree": 19000.0, "Sorties_Ventes_Qte": 580, "Stock_Physique_Reel": 115},
-                {"Code": "ART-002", "Désignation": "Huile Végétale Bidon 20L", "Stock_Initial_Qte": 150, "Cout_Unit_Initial": 16000.0, "Entrees_Qte": 300, "Cout_Unit_Entree": 16500.0, "Sorties_Ventes_Qte": 360, "Stock_Physique_Reel": 90},
-                {"Code": "ART-003", "Désignation": "Sucre Cristallisé Sac 50kg", "Stock_Initial_Qte": 100, "Cout_Unit_Initial": 26000.0, "Entrees_Qte": 250, "Cout_Unit_Entree": 26200.0, "Sorties_Ventes_Qte": 290, "Stock_Physique_Reel": 58},
+        if "mouvements_stocks_p2" not in st.session_state:
+            st.session_state["mouvements_stocks_p2"] = [
+                {"Date": "02/01/2027", "Piece": "SI-2027", "Type_Mouvement": "ENTREE (Achat)", "Code_Article": "ART-001", "Designation": "Riz Parfumé Sac 50kg (Gros)", "Quantite": 200.0, "Prix_Unitaire": 18500.0, "Tiers": "Stock Initial"},
+                {"Date": "10/01/2027", "Piece": "FA-2027-014", "Type_Mouvement": "ENTREE (Achat)", "Code_Article": "ART-001", "Designation": "Riz Parfumé Sac 50kg (Gros)", "Quantite": 300.0, "Prix_Unitaire": 19000.0, "Tiers": "Importateur Dakar Négoce"},
+                {"Date": "18/01/2027", "Piece": "FV-2027-088", "Type_Mouvement": "SORTIE (Vente/Livraison)", "Code_Article": "ART-001", "Designation": "Riz Parfumé Sac 50kg (Gros)", "Quantite": 380.0, "Prix_Unitaire": 20500.0, "Tiers": "Client Demi-Gros Petersen"},
+                {"Date": "02/01/2027", "Piece": "SI-2027", "Type_Mouvement": "ENTREE (Achat)", "Code_Article": "ART-002", "Designation": "Huile Végétale Bidon 20L", "Quantite": 150.0, "Prix_Unitaire": 16000.0, "Tiers": "Stock Initial"},
+                {"Date": "22/01/2027", "Piece": "FV-2027-095", "Type_Mouvement": "SORTIE (Vente/Livraison)", "Code_Article": "ART-002", "Designation": "Huile Végétale Bidon 20L", "Quantite": 95.0, "Prix_Unitaire": 17800.0, "Tiers": "Alimentation Plateau"},
             ]
 
-        st.markdown("**1️⃣ Fiche de Mouvements & Comptage Physique (Modifiable en direct) :**")
-        df_st_edit = st.data_editor(
-            pd.DataFrame(st.session_state["stocks_articles"]),
+        st.markdown("**1️⃣ Collecte & Reconnaissance IA Multi-Documents (Factures Achat, Vente, Bons de Livraison) :**")
+        docs_stocks = st.file_uploader(
+            "Importez plusieurs factures ou bons de livraison à la fois (PDF, Excel, CSV, JPG/PNG) :",
+            type=["pdf", "xlsx", "xls", "csv", "jpg", "jpeg", "png", "txt"],
+            accept_multiple_files=True,
+            key="up_docs_stocks_p2"
+        )
+        if docs_stocks:
+            if st.button("🤖 Extraire & Classer les Marchandises par Produit via IA", type="primary", key="btn_ia_stocks"):
+                with st.spinner("Analyse des factures et ventilation sur les fiches de stock..."):
+                    nv_mvts = analyser_documents_stocks_ia(docs_stocks, ctx)
+                    if nv_mvts:
+                        st.session_state["mouvements_stocks_p2"].extend(nv_mvts)
+                        st.success(f"✅ {len(nv_mvts)} ligne(s) de marchandises extraite(s) et ventilée(s) automatiquement sur les fiches de stock !")
+                    else:
+                        st.warning("Aucune ligne d'article structurée détectée. Vous pouvez ajouter ou ajuster les mouvements directement dans le registre ci-dessous.")
+
+        st.markdown("**2️⃣ Registre Général des Mouvements de Stock (Zéro mouvement sans pièce justificative) :**")
+        df_mvts_edit = st.data_editor(
+            pd.DataFrame(st.session_state["mouvements_stocks_p2"]),
             num_rows="dynamic",
             use_container_width=True,
-            key="ed_stocks_p2"
+            key="ed_mvts_stocks_p2"
         )
-        st.session_state["stocks_articles"] = df_st_edit.to_dict(orient="records")
+        st.session_state["mouvements_stocks_p2"] = df_mvts_edit.to_dict(orient="records")
 
-        if not df_st_edit.empty:
-            lignes_calc = []
-            tot_val_si = 0.0
-            tot_val_sf_reel = 0.0
-            tot_perte_ecart = 0.0
+        if not df_mvts_edit.empty:
+            produits_uniques = sorted(df_mvts_edit["Designation"].dropna().astype(str).unique().tolist())
+            synthese_articles = []
+            fiches_par_produit = {}
 
-            for _, r in df_st_edit.iterrows():
-                si_q = float(r.get("Stock_Initial_Qte") or 0)
-                si_cu = float(r.get("Cout_Unit_Initial") or 0)
-                en_q = float(r.get("Entrees_Qte") or 0)
-                en_cu = float(r.get("Cout_Unit_Entree") or 0)
-                so_q = float(r.get("Sorties_Ventes_Qte") or 0)
-                ph_q = float(r.get("Stock_Physique_Reel") or 0)
+            for prod in produits_uniques:
+                sub = df_mvts_edit[df_mvts_edit["Designation"].astype(str) == prod]
+                qte_stock = 0.0
+                val_stock = 0.0
+                cmup_courant = 0.0
+                tot_entrees_val = 0.0
+                tot_ventes_ca = 0.0
+                cout_ventes_cmup = 0.0
+                lignes_fiche = []
 
-                val_si = si_q * si_cu
-                val_en = en_q * en_cu
-                qte_dispo = si_q + en_q
-                cmup = round((val_si + val_en) / qte_dispo, 2) if qte_dispo > 0 else si_cu
+                for _, r in sub.iterrows():
+                    t_m = str(r.get("Type_Mouvement", ""))
+                    q = float(r.get("Quantite") or 0)
+                    pu = float(r.get("Prix_Unitaire") or 0)
+                    e_q, s_q = 0.0, 0.0
 
-                stock_theo_q = max(0.0, qte_dispo - so_q)
-                ecart_q = ph_q - stock_theo_q
-                ecart_val = round(ecart_q * cmup, 0)
-                val_sf_reel = round(ph_q * cmup, 0)
+                    if "ENTREE" in t_m.upper():
+                        e_q = q
+                        val_entree = q * pu
+                        tot_entrees_val += val_entree
+                        qte_stock += q
+                        val_stock += val_entree
+                        cmup_courant = round(val_stock / qte_stock, 2) if qte_stock > 0 else pu
+                    else:
+                        s_q = q
+                        tot_ventes_ca += (q * pu)
+                        cout_sortie = round(q * cmup_courant, 0)
+                        cout_ventes_cmup += cout_sortie
+                        qte_stock = max(0.0, qte_stock - q)
+                        val_stock = round(qte_stock * cmup_courant, 0)
 
-                tot_val_si += val_si
-                tot_val_sf_reel += val_sf_reel
-                if ecart_val < 0:
-                    tot_perte_ecart += abs(ecart_val)
+                    lignes_fiche.append({
+                        "Date": r.get("Date", ""),
+                        "Piece": r.get("Piece", ""),
+                        "Type": t_m,
+                        "Tiers": r.get("Tiers", ""),
+                        "Entree_Qte": e_q,
+                        "Sortie_Qte": s_q,
+                        "CMUP": cmup_courant,
+                        "Stock_Qte": qte_stock,
+                        "Valeur_Stock": val_stock
+                    })
 
-                lignes_calc.append({
-                    "Code": r.get("Code", ""),
-                    "Article": r.get("Désignation", ""),
-                    "CMUP (F CFA)": cmup,
-                    "Stock Théorique": stock_theo_q,
-                    "Stock Physique": ph_q,
-                    "Écart (Qté)": ecart_q,
-                    "Écart Valeur (F CFA)": ecart_val,
-                    "Valeur Stock Final Réel": val_sf_reel
+                fiches_par_produit[prod] = pd.DataFrame(lignes_fiche)
+                synthese_articles.append({
+                    "Article": prod,
+                    "CMUP Actuel (F CFA)": cmup_courant,
+                    "Solde Théorique (Qté)": qte_stock,
+                    "Valeur Stock Théorique": val_stock,
+                    "Marge Brute Réalisée (F CFA)": round(tot_ventes_ca - cout_ventes_cmup, 0)
                 })
 
-            df_valorise = pd.DataFrame(lignes_calc)
-            variation_stock_sys = tot_val_si - tot_val_sf_reel
-
-            st.markdown("**2️⃣ Valorisation CMUP & Audit Anti-Démarque (Vol / Casse / Péremption) :**")
-            sk1, sk2, sk3, sk4 = st.columns(4)
-            sk1.metric("Stock Initial Valorisé", f"{tot_val_si:,.0f} F".replace(",", " "))
-            sk2.metric("Stock Final Physique (CMUP)", f"{tot_val_sf_reel:,.0f} F".replace(",", " "))
-            sk3.metric("Manquants / Démarque Détectée", f"{tot_perte_ecart:,.0f} F".replace(",", " "), "Alerte contrôle magasin" if tot_perte_ecart > 0 else "Aucun manquant")
-            sk4.metric("Variation Stock (6031)", f"{variation_stock_sys:,.0f} F".replace(",", " "), "Déstockage net" if variation_stock_sys > 0 else "Stockage net")
-
-            st.dataframe(df_valorise, use_container_width=True)
+            st.divider()
+            st.markdown("**3️⃣ Consultation de la Fiche de Stock Individuelle par Produit :**")
+            prod_sel = st.selectbox("Choisir un article pour afficher sa fiche chronologique CMUP :", produits_uniques, key="sel_prod_fiche")
+            df_f_sel = fiches_par_produit[prod_sel]
+            st.dataframe(df_f_sel, use_container_width=True)
+            pdf_fiche_bytes = generer_fiche_stock_pdf(dos, prod_sel, df_f_sel, nettoyer_txt)
+            st.download_button(
+                f"📄 Télécharger la Fiche de Stock Officielle PDF ({prod_sel[:30]})",
+                data=pdf_fiche_bytes,
+                file_name=f"Fiche_Stock_{prod_sel.replace(' ', '_')[:25]}.pdf",
+                mime="application/pdf"
+            )
 
             st.divider()
-            c_st1, c_st2 = st.columns(2)
-            with c_st1:
-                dt_inv = st.text_input("Date d'arrêté d'inventaire :", value=datetime.now().strftime("%d/%m/%Y"), key="dt_inv_p2")
-            with c_st2:
-                if st.button("✅ Comptabiliser la Variation de Stock SYSCOHADA (6031 / 311)", type="primary", use_container_width=True, key="btn_od_stock"):
-                    ecritures_st = []
-                    if tot_val_si > 0:
-                        ecritures_st.append({"Date": dt_inv, "Journal": "OD", "Piece": "INV-STOCK", "Compte": "603100", "Libelle": "Annulation stock initial marchandises", "Debit": tot_val_si, "Credit": 0.0})
-                        ecritures_st.append({"Date": dt_inv, "Journal": "OD", "Piece": "INV-STOCK", "Compte": "311000", "Libelle": "Solde stock initial marchandises", "Debit": 0.0, "Credit": tot_val_si})
-                    if tot_val_sf_reel > 0:
-                        ecritures_st.append({"Date": dt_inv, "Journal": "OD", "Piece": "INV-STOCK", "Compte": "311000", "Libelle": "Constatation stock final physique (CMUP)", "Debit": tot_val_sf_reel, "Credit": 0.0})
-                        ecritures_st.append({"Date": dt_inv, "Journal": "OD", "Piece": "INV-STOCK", "Compte": "603100", "Libelle": "Variation stock final marchandises", "Debit": 0.0, "Credit": tot_val_sf_reel})
-                    if ecritures_st:
-                        enregistrer_operation_comptable(ecritures_st, "Inventaire Physique CMUP")
-                        st.success("✅ Écritures SYSCOHADA d'inventaire (311 / 6031) enregistrées dans le Journal Central !")
+            st.markdown("**4️⃣ Contrôle Périodique d'Inventaire : Croisement Solde Théorique vs Comptage Physique Réel :**")
+            col_inv1, col_inv2 = st.columns(2)
+            with col_inv1:
+                periodicite_inv = st.selectbox("Périodicité d'inventaire convenue avec le client :", [
+                    "Inventaire Tournant Hebdomadaire (Produits sensibles / forte rotation)",
+                    "Inventaire Bimensuel (Tous les 15 jours)",
+                    "Inventaire Mensuel de Clôture",
+                    "Inventaire Annuel Légal SYSCOHADA (31/12)"
+                ], key="per_inv_p2")
+            with col_inv2:
+                dt_inv_p2 = st.text_input("Date du contrôle physique :", value=datetime.today().strftime("%d/%m/%Y"), key="dt_ctrl_inv_p2")
+
+            df_croisement = pd.DataFrame(synthese_articles)
+            if "comptage_physique_map" not in st.session_state:
+                st.session_state["comptage_physique_map"] = {}
+            df_croisement["Comptage_Physique_Reel"] = df_croisement.apply(
+                lambda r: st.session_state["comptage_physique_map"].get(r["Article"], r["Solde Théorique (Qté)"]), axis=1
+            )
+            df_croisement_edit = st.data_editor(
+                df_croisement,
+                disabled=["Article", "CMUP Actuel (F CFA)", "Solde Théorique (Qté)", "Valeur Stock Théorique", "Marge Brute Réalisée (F CFA)"],
+                use_container_width=True,
+                key="ed_croisement_inv"
+            )
+            for _, r in df_croisement_edit.iterrows():
+                st.session_state["comptage_physique_map"][r["Article"]] = float(r["Comptage_Physique_Reel"] or 0)
+
+            tot_stock_reel_val = 0.0
+            tot_manquants_val = 0.0
+            for _, r in df_croisement_edit.iterrows():
+                q_theo = float(r["Solde Théorique (Qté)"])
+                q_phys = float(r["Comptage_Physique_Reel"] or 0)
+                cu = float(r["CMUP Actuel (F CFA)"])
+                tot_stock_reel_val += round(q_phys * cu, 0)
+                if q_phys < q_theo:
+                    tot_manquants_val += round((q_theo - q_phys) * cu, 0)
+
+            ik1, ik2, ik3 = st.columns(3)
+            ik1.metric("Valeur Stock Physique Réel (CMUP)", f"{tot_stock_reel_val:,.0f} F CFA".replace(",", " "))
+            ik2.metric("Écart / Manquants Détectés (Vol / Casse)", f"{tot_manquants_val:,.0f} F CFA".replace(",", " "), "Alerte magasin" if tot_manquants_val > 0 else "Stock 100% conforme")
+            ik3.metric("Marge Brute Cumulée Articles", f"{df_croisement_edit['Marge Brute Réalisée (F CFA)'].sum():,.0f} F CFA".replace(",", " "))
+
+            if st.button("✅ Comptabiliser l'Inventaire Physique en Comptabilité SYSCOHADA (311 / 6031)", type="primary", use_container_width=True, key="btn_val_inv_cmup"):
+                if tot_stock_reel_val > 0:
+                    enregistrer_operation_comptable([
+                        {"Date": dt_inv_p2, "Journal": "OD", "Piece": "INV-CMUP", "Compte": "311000", "Libelle": f"Constatation stock physique ({periodicite_inv[:25]})", "Debit": tot_stock_reel_val, "Credit": 0.0},
+                        {"Date": dt_inv_p2, "Journal": "OD", "Piece": "INV-CMUP", "Compte": "603100", "Libelle": "Variation de stock marchandises (CMUP)", "Debit": 0.0, "Credit": tot_stock_reel_val}
+                    ], "Inventaire Comptabilité Matière")
+                    st.success(f"✅ Stock physique de {tot_stock_reel_val:,.0f} F CFA comptabilisé en 311000 / 603100 !".replace(",", " "))
